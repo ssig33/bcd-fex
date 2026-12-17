@@ -1158,12 +1158,13 @@ NTSTATUS ProcessInit() {
 
 #ifdef FEX_IOS_HOST
   /* Recorder emitted only for this executable, before CTX/JIT creation. */
-  const auto HistoryName = fextl::string {AppConfigName};
+  const auto& ExecutableName = AppConfigName;
+  const auto& HistoryName = ExecutableName;
   const char* HistoryOpt = getenv("MADEIRA_FEX_BRANCH_HISTORY");
   FEXCore::Core::IosGuestBranchTraceEnabled =
     _stricmp(HistoryName.c_str(), "Launcher.exe") == 0 && !(HistoryOpt && HistoryOpt[0] == '0');
   LogMan::Msg::IFmt("FEX: branch-history-v1 madeira-bcd enabled={} exe={}",
-                   FEXCore::Core::IosGuestBranchTraceEnabled != 0, AppConfigName);
+                   FEXCore::Core::IosGuestBranchTraceEnabled != 0, ExecutableName);
 #endif
 
 
@@ -1461,6 +1462,11 @@ NTSTATUS ProcessInit() {
   return STATUS_SUCCESS;
 }
 
+#ifdef FEX_IOS_HOST
+// BCD, 2026-12-17. Our iOS hosts use the process-term notification gate.
+// They cannot guarantee the cooperative suspend acknowledgement used below.
+void ProcessTerm(HANDLE Handle, BOOL After, NTSTATUS Status) {}
+#else
 static void SuspendAllThreads() {
   // Pulse suspending with lock to ensure threads exit.
   const auto CurrentThread = GetCurrentThreadId();
@@ -1503,7 +1509,7 @@ static void SuspendAllThreads() {
   }
 }
 
-void ProcessTerm(HANDLE Handle, BOOL After, NTSTATUS Status) {
+void ProcessTerm(HANDLE, BOOL After, NTSTATUS) {
   if (After == false) {
     // Someone called `NtTerminateProcess`. It is FEX's responsibility to spin down the threads in this moment.
     // After we return from this, WINE will start indiscriminately killing threads with SIGQUIT.
@@ -1513,6 +1519,8 @@ void ProcessTerm(HANDLE Handle, BOOL After, NTSTATUS Status) {
     SuspendAllThreads();
   }
 }
+
+#endif
 
 class ScopedCallbackDisable {
 private:
