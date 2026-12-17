@@ -637,8 +637,8 @@ inline void X87StackOptimization::UpdateTopForPop_Slow(bool InvalidateTag) {
   PopContainer(TopValueCache);
   PopContainer(FlushValuesPending);
   PopContainer(TopValidCache);
-  PopContainer(TopInt64Cache);
-  PopContainer(TopInt64ValidCache);
+  PopContainer(TopInt64Cache); // madeira-bcd x87-exact: added
+  PopContainer(TopInt64ValidCache); // madeira-bcd x87-exact: added
   FlushTopPending = true;
 }
 
@@ -655,8 +655,8 @@ inline void X87StackOptimization::UpdateTopForPush_Slow() {
   PushContainer(TopValueCache);
   PushContainer(FlushValuesPending);
   PushContainer(TopValidCache);
-  PushContainer(TopInt64Cache);
-  PushContainer(TopInt64ValidCache);
+  PushContainer(TopInt64Cache); // madeira-bcd x87-exact: added
+  PushContainer(TopInt64ValidCache); // madeira-bcd x87-exact: added
   FlushTopPending = true;
 }
 
