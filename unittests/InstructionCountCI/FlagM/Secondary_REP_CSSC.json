@@ -11,7 +11,8 @@
       "SVE256",
       "RPRES",
       "AFP"
-    ]
+    ],
+    "BinaryCacheVersion": 52
   },
   "Instructions": {
     "popcnt ax, bx": {

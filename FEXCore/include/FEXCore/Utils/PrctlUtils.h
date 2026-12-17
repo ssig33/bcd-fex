@@ -69,3 +69,13 @@
 #define PR_SHADOW_STACK_ENABLE (1ULL << 0)
 inline int prctl(int, ...) { return -1; }
 #endif
+#if !defined(_WIN32)
+#ifndef PR_GET_MDWE
+#define PR_GET_MDWE 66
+#endif
+
+#ifndef PR_GET_TPIDRRO_CPU
+#define PR_GET_TPIDRRO_CPU 0x7F1DBB0
+#endif
+
+#endif // ifndef _WIN32

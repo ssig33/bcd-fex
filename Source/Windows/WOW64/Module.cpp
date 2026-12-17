@@ -34,7 +34,10 @@ $end_info$
 #include "Common/CallRetStack.h"
 #include "Common/JITGuardPage.h"
 #include "Common/Config.h"
+// BCD iOS port, 2026-12-17. Retain Wine's CPU-area reset, guest window,
+// suspend handshake and code-buffer migration across the 2612 dispatcher ABI.
 #include "Common/Exception.h"
+#include "Common/Threads.h"
 #include "Common/TSOHandlerConfig.h"
 #include "Common/ImageTracker.h"
 #include "Common/InvalidationTracker.h"
@@ -268,6 +271,7 @@ struct TLS {
 };
 
 struct FrontendThreadData {
+  EXCEPTION_RECORD TmpRecord {};
   bool InLockedRWXRead {};
   // MADEIRA ml1430: syscall parking for the code-buffer sweeper (see IosWowSyscallC).
   // IosInSim is the sweeper's per-thread "may be executing emitted code" byte; it is 0
@@ -589,6 +593,7 @@ void LoadStateFromWowContext(FEXCore::Core::InternalThreadState* Thread, uint64_
   State.SetGDTBase(GDT, WowTEB);
   State.SetGDTLimit(GDT, 0xF'FFFFU);
   State.fs_cached = WowTEB;
+  State.gs_cached = 0;
   State.es_cached = 0;
   State.cs_cached = 0;
   State.ss_cached = 0;
@@ -597,7 +602,14 @@ void LoadStateFromWowContext(FEXCore::Core::InternalThreadState* Thread, uint64_
   // Floating-point register state
   const auto* XSave = reinterpret_cast<XSAVE_FORMAT*>(Context->ExtendedRegisters);
 
-  CTX->SetXMMRegistersFromState(Thread, reinterpret_cast<const __uint128_t*>(XSave->XmmRegisters), nullptr);
+  const __uint128_t* Ymm = nullptr;
+  if ((Context->ContextFlags & CONTEXT_I386_XSTATE) == CONTEXT_I386_XSTATE) {
+    auto ContextEx = reinterpret_cast<CONTEXT_EX*>(Context + 1);
+    XSTATE* XState = reinterpret_cast<XSTATE*>(reinterpret_cast<char*>(ContextEx) + ContextEx->XState.Offset);
+    static const __uint128_t ZeroYmm[8] {};
+    Ymm = (XState->Mask & XSTATE_MASK_AVX) ? reinterpret_cast<__uint128_t*>(&XState->YmmContext) : ZeroYmm;
+  }
+  CTX->SetXMMRegistersFromState(Thread, reinterpret_cast<const __uint128_t*>(XSave->XmmRegisters), Ymm);
   if (WowReducedX87) { // madeira-bcd x87-exact: on
     // Every register is replaced: ImportX87Register drops each slot's integer and keeps it again only when the 80-bit value is one.
     State.FCW = XSave->ControlWord; // the conversion rounds as the control word says
@@ -649,7 +661,14 @@ void StoreWowContextFromState(FEXCore::Core::InternalThreadState* Thread, WOW64_
 
   auto* XSave = reinterpret_cast<XSAVE_FORMAT*>(Context->ExtendedRegisters);
 
-  CTX->ReconstructXMMRegisters(Thread, reinterpret_cast<__uint128_t*>(XSave->XmmRegisters), nullptr);
+  __uint128_t* Ymm = nullptr;
+  if ((Context->ContextFlags & CONTEXT_I386_XSTATE) == CONTEXT_I386_XSTATE) {
+    auto ContextEx = reinterpret_cast<CONTEXT_EX*>(Context + 1);
+    XSTATE* XState = reinterpret_cast<XSTATE*>(reinterpret_cast<char*>(ContextEx) + ContextEx->XState.Offset);
+    XState->Mask = XSTATE_MASK_AVX;
+    Ymm = reinterpret_cast<__uint128_t*>(&XState->YmmContext);
+  }
+  CTX->ReconstructXMMRegisters(Thread, reinterpret_cast<__uint128_t*>(XSave->XmmRegisters), Ymm);
   uint64_t SavedX87[8][2]; // madeira-bcd x87-exact: added (filled and read only with the switch on)
   if (WowReducedX87) { // madeira-bcd x87-exact: on
     const unsigned Top = State.flags[FEXCore::X86State::X87FLAG_TOP_LOC];
@@ -862,15 +881,39 @@ bool HandleSuspendInterrupt(TLS TLS, CONTEXT* Context, uint64_t FaultAddress) {
 }
 } // namespace Context
 
-// Calls a 2-argument function `Func` setting the parent unwind frame information to the given SP and PC
-__attribute__((naked)) extern "C" uint64_t SEHFrameTrampoline2Args(void* Arg0, void* Arg1, void* Func, uint64_t Sp, uint64_t Pc) {
-  asm(".seh_proc SEHFrameTrampoline2Args;"
-      "stp x3, x4, [sp, #-0x10]!;"
+namespace Exception {
+[[noreturn]]
+static void SynchronousExceptionHandler(FEXCore::Context::Context*, FEXCore::Core::CpuStateFrame* Frame) {
+  auto* Thread = Frame->Thread;
+  auto* Data = GetFrontendThreadData(Thread);
+  auto& Fault = Frame->SynchronousFaultData;
+  auto Record = FEX::Windows::ReconstructExceptionRecordFromSynchronousFault(Fault);
+  const auto TLS = GetTLS();
+  WOW64_CONTEXT* Guest {};
+  if (RtlWow64GetCurrentCpuArea(nullptr, reinterpret_cast<void**>(&Guest), nullptr) || !Guest) {
+    ERROR_AND_DIE_FMT("WOW64 synchronous exception without a CPU area");
+  }
+  Context::StoreWowContextFromState(Thread, Guest);
+  BOOL FirstChance = TRUE;
+  Data->TmpRecord = FEX::Windows::HandleGuestException(Fault, Record, Guest->Eip, Guest->Eax, Guest->Ecx, FirstChance);
+  if (Data->TmpRecord.ExceptionCode == EXCEPTION_SINGLE_STEP) {
+    Guest->EFlags &= ~(1 << FEXCore::X86State::RFLAG_TF_RAW_LOC);
+  }
+  Context::UnlockJITContext(TLS);
+  NtRaiseException(&Data->TmpRecord, TLS.EntryContext(), FirstChance);
+  ERROR_AND_DIE_FMT("NtRaiseException returned to WOW64 synchronous dispatch");
+}
+} // namespace Exception
+
+// Calls a 1-argument function `Func` setting the parent unwind frame information to the given SP and PC
+__attribute__((naked)) extern "C" uint64_t SEHFrameTrampoline1Args(void* Arg0, void* Func, uint64_t Sp, uint64_t Pc) {
+  asm(".seh_proc SEHFrameTrampoline1Args;"
+      "stp x2, x3, [sp, #-0x10]!;"
       ".seh_pushframe;"
       "stp x29, x30, [sp, #-0x10]!;"
       ".seh_save_fplr_x 16;"
       ".seh_endprologue;"
-      "blr x2;"
+      "blr x1;"
       "ldp x29, x30, [sp], 0x20;"
       "ret;"
       ".seh_endproc;");
@@ -878,13 +921,8 @@ __attribute__((naked)) extern "C" uint64_t SEHFrameTrampoline2Args(void* Arg0, v
 
 class WowSyscallHandler : public FEXCore::HLE::SyscallHandler, public FEXCore::Allocator::FEXAllocOperators {
 public:
-  WowSyscallHandler() {
-    OSABI = FEXCore::HLE::SyscallOSABI::OS_GENERIC;
-  }
-
-  static uint64_t HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, FEXCore::HLE::SyscallArguments* Args) {
-    // MADEIRA: ESP is a guest address, so every read through it goes via the window. ReturnRSP and
-    // ReturnRIP stay GUEST, because they are written straight back into the guest's ESP/EIP below.
+  WowSyscallHandler() = default;
+  static void HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame) {
     const uint64_t ReturnRIP =
       *reinterpret_cast<uint32_t*>(GuestWindow::ToHost(Frame->State.gregs[FEXCore::X86State::REG_RSP])); // Return address from the stack
     uint64_t ReturnRSP = Frame->State.gregs[FEXCore::X86State::REG_RSP] + 4; // Stack pointer after popping return address
@@ -943,24 +981,17 @@ public:
     }
 
     // NORETURNEDRESULT causes this result to be ignored since we restore all registers back from memory after a syscall anyway
-    return 0;
   }
 
-  uint64_t HandleSyscall(FEXCore::Core::CpuStateFrame* Frame, FEXCore::HLE::SyscallArguments* Args) override {
+  void HandleSyscall(FEXCore::Core::CpuStateFrame* Frame) override {
     const auto TLS = GetTLS();
     // Stash the the context pointer on the stack, as Simulate can be called from this syscall handler which would overwrite it
     CONTEXT* EntryContext = TLS.EntryContext();
     // Call the syscall handler with unwind information pointing to Simulate as its caller
-    uint64_t Ret = SEHFrameTrampoline2Args(reinterpret_cast<void*>(Frame), reinterpret_cast<void*>(Args),
-                                           reinterpret_cast<void*>(&HandleSyscallImpl), EntryContext->Sp, EntryContext->Pc);
+    SEHFrameTrampoline1Args(reinterpret_cast<void*>(Frame), reinterpret_cast<void*>(&HandleSyscallImpl), EntryContext->Sp, EntryContext->Pc);
     TLS.EntryContext() = EntryContext;
-    return Ret;
   }
 
-  // MADEIRA: this is the FEXCore <-> tracker boundary. FEXCore speaks GUEST addresses here;
-  // InvalidationTracker, ImageTracker and OvercommitTracker all speak HOST addresses, because their
-  // other callers are wow64.dll's BTCpuNotify* callbacks and the OS memory APIs. So: add the base
-  // on the way in, subtract it from anything handed back.
   std::optional<FEXCore::ExecutableFileSectionInfo> LookupExecutableFileSection(FEXCore::Core::InternalThreadState*, uint64_t Address) override {
     auto Info = ImageTracker->LookupExecutableFileSection(GuestWindow::ToHost(Address));
     if (Info && GuestWindow::Base) {
@@ -1043,7 +1074,7 @@ struct IosSyscallResume {
 };
 
 extern "C" IosSyscallResume IosWowSyscallC(FEXCore::HLE::SyscallHandler* Obj, FEXCore::Core::CpuStateFrame* Frame,
-                                           FEXCore::HLE::SyscallArguments* Args, uint64_t CallerSP) {
+                                           uint64_t CallerSP) {
   static std::atomic<uint32_t> Redirects {0}, Declined {0};
   const auto TLS = GetTLS();
   auto* TD = GetFrontendThreadData(TLS.ThreadState());
@@ -1066,7 +1097,7 @@ extern "C" IosSyscallResume IosWowSyscallC(FEXCore::HLE::SyscallHandler* Obj, FE
     TD->IosMigrated = 0;
   }
 
-  Obj->HandleSyscall(Frame, Args);
+  Obj->HandleSyscall(Frame);
 
   TD->IosSyscallArmed = PrevArmed;
   TD->IosSyscallDepth = Depth;
@@ -1084,7 +1115,7 @@ extern "C" IosSyscallResume IosWowSyscallC(FEXCore::HLE::SyscallHandler* Obj, FE
   return {0, 0};
 }
 
-// Same arguments as SyscallHandler::HandleSyscall (x0 handler, x1 frame, x2 args) plus the
+// Same arguments as SyscallHandler::HandleSyscall (x0 handler, x1 frame) plus the
 // caller's SP. Normal case: return into the block (x0, the ignored OS_GENERIC result, is 0).
 // Moved case: the callee-saved registers the block relies on (STATE in x28, PF/AF, the static
 // registers) are already restored by IosWowSyscallC's epilogue; switch to the dispatcher's
@@ -1092,7 +1123,7 @@ extern "C" IosSyscallResume IosWowSyscallC(FEXCore::HLE::SyscallHandler* Obj, FE
 // refills the static registers and dispatches at State.rip.
 extern "C" __attribute__((naked)) void IosWowSyscallEntry() {
   asm(".seh_proc IosWowSyscallEntry;"
-      "mov x3, sp;"
+      "mov x2, sp;"
       ".seh_nop;"
       "stp x29, x30, [sp, #-16]!;"
       ".seh_save_fplr_x 16;"
@@ -1111,6 +1142,7 @@ extern "C" __attribute__((naked)) void IosWowSyscallEntry() {
 
 void BTCpuProcessInit() {
   FEX::Windows::InitCRTProcess();
+  FEX::Windows::SetupThreadHandlers();
 
 #ifdef FEX_IOS_HOST
   /* MADEIRA: import the TEB TSD slot offset before anything reads a TEB. A missing or zero export
@@ -1119,7 +1151,7 @@ void BTCpuProcessInit() {
    * has no way to report failure to wow64.dll, so this is loud on stderr and then refuses to
    * continue rather than limping. */
   {
-    const auto NtDllForTsd = GetModuleHandle("ntdll.dll");
+    const auto NtDllForTsd = GetModuleHandleW(L"ntdll.dll");
     const auto Published = reinterpret_cast<uint32_t*>(GetProcAddress(NtDllForTsd, "ios_teb_tsd_offset"));
     IosTebTsdImportFound = Published != nullptr ? 1u : 0u;
     if (Published && *Published) {
@@ -1279,7 +1311,7 @@ void BTCpuProcessInit() {
 
   SignalDelegator = fextl::make_unique<FEX::DummyHandlers::DummySignalDelegator>();
   SyscallHandler = fextl::make_unique<WowSyscallHandler>();
-  const auto NtDll = GetModuleHandle("ntdll.dll");
+  const auto NtDll = GetModuleHandleW(L"ntdll.dll");
   const bool IsWine = !!GetProcAddress(NtDll, "wine_get_version");
   OvercommitTracker.emplace(IsWine);
 
@@ -1287,7 +1319,7 @@ void BTCpuProcessInit() {
   FEX::Windows::UnixLib::Init(NtDll);
 
   {
-    auto HostFeatures = FEX::Windows::CPUFeatures::FetchHostFeatures(IsWine, FEXCore::HostFeatures::HostTypeEnum::Wow64);
+    auto HostFeatures = FEX::Windows::CPUFeatures::FetchHostFeatures(IsWine, FEXCore::HostFeatures::HostTypeEnum::Wow64, FEX::Windows::UnixLib::GetPID());
     CTX = FEXCore::Context::Context::CreateNewContext(HostFeatures);
   }
 
@@ -1500,7 +1532,7 @@ void BTCpuThreadInit() {
   static constexpr size_t DefaultWow64CS {4};
   std::scoped_lock Lock(ThreadCreationMutex);
   FEX::Windows::InitCRTThread();
-  auto* Thread = CTX->CreateThread(0, 0);
+  auto* Thread = CTX->CreateThread();
 
   // Default segment setup.
   auto Frame = Thread->CurrentFrame;
@@ -1537,6 +1569,7 @@ void BTCpuThreadInit() {
                     PrevSlotValue ? " - NOT ZERO, slot content did not come from this module" : "");
 
   Thread->FrontendPtr = new FrontendThreadData();
+  Thread->CurrentFrame->Pointers.SynchronousExceptionHandler = reinterpret_cast<uintptr_t>(&Exception::SynchronousExceptionHandler);
 
   // MADEIRA ml1430: route this thread's syscalls through the parking entry and let the
   // code-buffer sweeper see it (see IosWowPark).
@@ -1986,7 +2019,8 @@ bool BTCpuResetToConsistentStateImpl(EXCEPTION_POINTERS* Ptrs) {
   LogMan::Msg::DFmt("pc: {:X} eip: {:X}", Context->Pc, WowContext.Eip);
 
   auto& Fault = Thread->CurrentFrame->SynchronousFaultData;
-  *Exception = FEX::Windows::HandleGuestException(Fault, *Exception, WowContext.Eip, WowContext.Eax, WowContext.Ecx);
+  BOOL FirstChance = TRUE;
+  *Exception = FEX::Windows::HandleGuestException(Fault, *Exception, WowContext.Eip, WowContext.Eax, WowContext.Ecx, FirstChance);
   if (Exception->ExceptionCode == EXCEPTION_SINGLE_STEP) {
     WowContext.EFlags &= ~(1 << FEXCore::X86State::RFLAG_TF_RAW_LOC);
   }

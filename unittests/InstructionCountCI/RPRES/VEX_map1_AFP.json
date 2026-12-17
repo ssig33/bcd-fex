@@ -7,7 +7,8 @@
       "RPRES",
       "AFP"
     ],
-    "DisabledHostFeatures": []
+    "DisabledHostFeatures": [],
+    "BinaryCacheVersion": 52
   },
   "Instructions": {
     "vrsqrtps xmm0, xmm1": {
