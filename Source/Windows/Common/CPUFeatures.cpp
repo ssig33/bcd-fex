@@ -175,7 +175,22 @@ FEXCore::HostFeatures CPUFeatures::FetchHostFeatures(bool IsWine, FEXCore::HostF
                       HostFeatures.SupportsAFP, Probe ? Probe : "none");
   }
 #endif
-  HostFeatures.CPUMIDRs.push_back(0u);
+  /* iOS-Madeira: FEX 2612.1 advertises HTT=1 in CPUID 01h and copies
+   * CPUID 01h.EBX[23:16] (= CPUMIDRs.size()) into CpuInfo.MaximumProcessors.
+   * Populate one MIDR=0 entry per real logical core reported by the host app
+   * (FEX_MADEIRA_HOST_CORES, clamped 1..255; fallback 1 when unset). */
+  uint32_t HostCores = 1;
+  if (const char* CoresEnv = getenv("FEX_MADEIRA_HOST_CORES")) {
+    char* End = nullptr;
+    unsigned long Parsed = strtoul(CoresEnv, &End, 10);
+    if (End != CoresEnv && *End == '\0' && Parsed >= 1 && Parsed <= 255) {
+      HostCores = static_cast<uint32_t>(Parsed);
+    }
+  }
+  HostFeatures.CPUMIDRs.reserve(HostCores);
+  for (uint32_t i = 0; i < HostCores; ++i) {
+    HostFeatures.CPUMIDRs.push_back(0u);
+  }
   HostFeatures.ProcessFeatures.HostType = HostType;
   HostFeatures.ProcessFeatures.Is64BitMode = HostType == FEXCore::HostFeatures::HostTypeEnum::Arm64ec;
   HostFeatures.SupportsCPUIndexInTPIDRRO = false;
