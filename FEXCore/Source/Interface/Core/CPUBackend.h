@@ -166,10 +166,27 @@ namespace CPU {
     // Returns 1 = migrated, 0 = nothing to do, -1 = skipped (signal frames
     // in flight), -2 = raced out. Caller must have established via the sweep
     // gate that this thread is outside emitted code (InSimulation == 0).
+    // BCD, 2026-12-17: emitted-code tracking does not cover native
+    // compilation, which uses the same generation and lookup cache.
+    class IosCompileScope {
+    public:
+      explicit IosCompileScope(CPUBackend& Backend);
+      ~IosCompileScope();
+      IosCompileScope(const IosCompileScope&) = delete;
+      IosCompileScope& operator=(const IosCompileScope&) = delete;
+
+    private:
+      CPUBackend& Backend;
+    };
     int IosRemoteMigrateStale(const fextl::shared_ptr<CodeBuffer>& LatestBuf);
     SharedCodeBufferManager& GetCodeBufferManager() {
       return SharedCodeBuffers;
     }
+#endif
+
+  private:
+#ifdef FEX_IOS_HOST
+    std::atomic<uint32_t> IosCompileDepth {};
 #endif
 
   protected:

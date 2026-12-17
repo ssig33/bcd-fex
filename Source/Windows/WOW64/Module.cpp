@@ -603,12 +603,16 @@ void LoadStateFromWowContext(FEXCore::Core::InternalThreadState* Thread, uint64_
   const auto* XSave = reinterpret_cast<XSAVE_FORMAT*>(Context->ExtendedRegisters);
 
   const __uint128_t* Ymm = nullptr;
+  // BCD, 2026-12-17: the iOS callback can receive a base-only CPU area
+  // with XSTATE set. Retain the BCD SSE/x87 contract on both iOS runtimes.
+#ifndef FEX_IOS_HOST
   if ((Context->ContextFlags & CONTEXT_I386_XSTATE) == CONTEXT_I386_XSTATE) {
     auto ContextEx = reinterpret_cast<CONTEXT_EX*>(Context + 1);
     XSTATE* XState = reinterpret_cast<XSTATE*>(reinterpret_cast<char*>(ContextEx) + ContextEx->XState.Offset);
     static const __uint128_t ZeroYmm[8] {};
     Ymm = (XState->Mask & XSTATE_MASK_AVX) ? reinterpret_cast<__uint128_t*>(&XState->YmmContext) : ZeroYmm;
   }
+#endif
   CTX->SetXMMRegistersFromState(Thread, reinterpret_cast<const __uint128_t*>(XSave->XmmRegisters), Ymm);
   if (WowReducedX87) { // madeira-bcd x87-exact: on
     // Every register is replaced: ImportX87Register drops each slot's integer and keeps it again only when the 80-bit value is one.
@@ -662,12 +666,14 @@ void StoreWowContextFromState(FEXCore::Core::InternalThreadState* Thread, WOW64_
   auto* XSave = reinterpret_cast<XSAVE_FORMAT*>(Context->ExtendedRegisters);
 
   __uint128_t* Ymm = nullptr;
+#ifndef FEX_IOS_HOST
   if ((Context->ContextFlags & CONTEXT_I386_XSTATE) == CONTEXT_I386_XSTATE) {
     auto ContextEx = reinterpret_cast<CONTEXT_EX*>(Context + 1);
     XSTATE* XState = reinterpret_cast<XSTATE*>(reinterpret_cast<char*>(ContextEx) + ContextEx->XState.Offset);
     XState->Mask = XSTATE_MASK_AVX;
     Ymm = reinterpret_cast<__uint128_t*>(&XState->YmmContext);
   }
+#endif
   CTX->ReconstructXMMRegisters(Thread, reinterpret_cast<__uint128_t*>(XSave->XmmRegisters), Ymm);
   uint64_t SavedX87[8][2]; // madeira-bcd x87-exact: added (filled and read only with the switch on)
   if (WowReducedX87) { // madeira-bcd x87-exact: on

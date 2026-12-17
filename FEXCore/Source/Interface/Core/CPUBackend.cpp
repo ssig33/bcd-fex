@@ -446,11 +446,24 @@ namespace CPU {
    * callret-entry wipe); KeepAlive must outlive the map write lock because
    * the lock lives INSIDE the CodeBuffer being dropped (the ClearCache
    * lesson: "Holding on to the reference here is required"). */
+  CPUBackend::IosCompileScope::IosCompileScope(CPUBackend& Backend)
+    : Backend {Backend} {
+    IosMigrateLockGuard Lock {Backend.IosMigrateLock};
+    Backend.IosCompileDepth.fetch_add(1, std::memory_order_relaxed);
+  }
+
+  CPUBackend::IosCompileScope::~IosCompileScope() {
+    Backend.IosCompileDepth.fetch_sub(1, std::memory_order_release);
+  }
+
   int CPUBackend::IosRemoteMigrateStale(const fextl::shared_ptr<CodeBuffer>& LatestBuf) {
     for (int Attempt = 0; Attempt < 4; Attempt++) {
       fextl::shared_ptr<CodeBuffer> KeepAlive;
       {
         IosMigrateLockGuard g {IosMigrateLock};
+        if (IosCompileDepth.load(std::memory_order_acquire)) {
+          return -2;
+        }
         KeepAlive = CurrentCodeBuffer;
       }
       if (!KeepAlive || KeepAlive == LatestBuf) {
@@ -458,6 +471,9 @@ namespace CPU {
       }
       auto lk = KeepAlive->LookupCache->AcquireWriteLock();
       IosMigrateLockGuard g {IosMigrateLock};
+      if (IosCompileDepth.load(std::memory_order_acquire)) {
+        return -2;
+      }
       if (CurrentCodeBuffer != KeepAlive) {
         continue; // owner-side state moved between the peek and the locks; retry
       }

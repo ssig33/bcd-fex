@@ -475,7 +475,8 @@ struct CpuStateFrame {
 
   InternalThreadState* Thread;
 
-#ifdef _WIN32
+#if defined(_WIN32) || (defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec))
+  // FEX_IOS_HOST on a native test compiler also models the PE frame layout.
   // Set by the kernel on ARM64EC whenever the JIT should cooperatively suspend running guest code.
   uint32_t SuspendDoorbell {};
 #endif

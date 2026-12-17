@@ -1506,6 +1506,9 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
   }
 
   auto Thread = Frame->Thread;
+#ifdef FEX_IOS_HOST
+  FEXCore::CPU::CPUBackend::IosCompileScope CompileScope {*Thread->CPUBackend};
+#endif
   FEXCORE_PROFILE_SCOPED("CompileBlock");
   FEXCORE_PROFILE_ACCUMULATION(Thread, AccumulatedJITTime);
 
@@ -2238,10 +2241,17 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
 
   Thread->FrontendDecoder->SetupDecodeInstructionsAtEntry(Thread, GuestRIP, MaxInst);
 
-  std::optional<ExecutableFileSectionInfo> Region = SyscallHandler->LookupExecutableFileSection(Thread, GuestRIP);
+  // BCD, 2026-12-17: exception delivery must neither take the disk-cache
+  // lookup locks nor publish a cached block beneath an interrupted compile.
+#ifdef FEX_IOS_HOST
+  const bool MayUseDiskCache = !IosUnpublished;
+#else
+  constexpr bool MayUseDiskCache = true;
+#endif
+  auto Region = MayUseDiskCache ? SyscallHandler->LookupExecutableFileSection(Thread, GuestRIP) : std::nullopt;
   std::optional<DiskCache::CodeHitData> Hit;
   std::optional<uint64_t> DiskCacheGuestCodeKey;
-  {
+  if (MayUseDiskCache) {
     FEXCORE_PROFILE_ACCUMULATION(Thread, AccumulatedDiskCacheLookupTime);
     Hit = DiskCache.Lookup(Thread, Region, GuestRIP, DiskCacheGuestCodeKey);
     if (Hit && !DiskCache.IsValidating()) {
@@ -2367,11 +2377,10 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
   }
 
   // Clear any relocations that might have been generated
+#ifdef FEX_IOS_HOST
   if (IosUnpublished && !CodeCache.IsGeneratingCache) {
     Thread->CPUBackend->ClearRelocations();
   }
-
-#ifdef FEX_IOS_HOST
   /* ml455: delivery-mode block — return for one-shot execution WITHOUT any
    * publication.  Guest-range registration, the lookup insert and the codemap
    * all take locks an interrupted frame below may own. */
@@ -2406,10 +2415,6 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
       const Frontend::Decoder::DecodedBlockInformation* BlockInfo =
         NeedsAddGuestCodeRanges ? Thread->FrontendDecoder->GetDecodedBlockInfo() : nullptr;
       DiskCache.Store(Thread, Region, GuestRIP, *DiskCacheGuestCodeKey, GuestCode, CompiledCode, Relocations, BlockInfo);
-    }
-
-    if (CodeMapWriter && Region && Region->FileStartVA != 0) {
-      CodeMapWriter->AppendBlock(*Region, GuestRIP);
     }
   }
 
@@ -2446,6 +2451,10 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
     }
   }
 
+  if (!CodeCache.IsGeneratingCache && CodeMapWriter && Region && Region->FileStartVA != 0) {
+    CodeMapWriter->AppendBlock(*Region, GuestRIP);
+  }
+
   // Clear any relocations that might have been generated
   if (!CodeCache.IsGeneratingCache) {
     Thread->CPUBackend->ClearRelocations();
@@ -2473,6 +2482,9 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
 uintptr_t ContextImpl::CompileSingleStep(FEXCore::Core::CpuStateFrame* Frame, uint64_t GuestRIP) {
   FEXCORE_PROFILE_SCOPED("CompileSingleStep");
   auto Thread = Frame->Thread;
+#ifdef FEX_IOS_HOST
+  FEXCore::CPU::CPUBackend::IosCompileScope CompileScope {*Thread->CPUBackend};
+#endif
 
   static_cast<ContextImpl*>(Thread->CTX)->SyscallHandler->PreCompile();
 
