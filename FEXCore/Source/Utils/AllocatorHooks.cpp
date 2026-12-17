@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-#include <FEXCore/Utils/PrctlUtils.h>
-
+// BCD 2026-12-17: the native Apple system allocator has no prctl dependency.
 #ifdef ENABLE_FEX_ALLOCATOR
+#include <FEXCore/Utils/PrctlUtils.h>
 #include <rpmalloc/rpmalloc.h>
 #ifndef _WIN32
 #include <sys/prctl.h>

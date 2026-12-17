@@ -11,6 +11,9 @@
 #include <syscall.h>
 #elif defined(__APPLE__)
 #include <pthread.h>
+#include <errno.h>
+#include <limits.h>
+#include <stdlib.h>
 #else
 #include <processthreadsapi.h>
 #endif
@@ -107,6 +110,18 @@ inline ssize_t getrandom(void* buf, size_t buflen, unsigned int flags) {
   return ::syscall(SYS_getrandom, buf, buflen, flags);
 }
 #elif defined(__APPLE__)
+// BCD 2026-12-17: Darwin supplies the entropy for the native RDRAND fallback.
+inline ssize_t getrandom(void* buf, size_t buflen, unsigned int flags) {
+  if (flags != 0 || buflen > SSIZE_MAX) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (buflen != 0) {
+    ::arc4random_buf(buf, buflen);
+  }
+  return static_cast<ssize_t>(buflen);
+}
+
 inline int32_t getcpu(uint32_t* cpu, uint32_t* node) {
   if (cpu) *cpu = 0;
   if (node) *node = 0;

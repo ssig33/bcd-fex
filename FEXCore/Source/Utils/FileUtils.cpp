@@ -9,6 +9,11 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <cerrno>
+#include <memory>
+#include <sys/stat.h>
+#endif
 #else
 #include <windows.h>
 #include <winnt.h>
@@ -32,6 +37,66 @@ static inline bool unlinkat(int fd, const char* path, bool dir) {
   return true;
 }
 
+#ifdef __APPLE__
+// BCD 2026-12-17: Darwin has fdopendir/readdir instead of Linux getdents64.
+// Keep each descendant relative to the open parent and never follow symlinks.
+template<typename Visitor>
+static bool VisitDirectory(int parent, const char* path, Visitor&& visit) {
+  const int fd = ::openat(parent, path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd == -1) {
+    return errno == ENOENT;
+  }
+  std::unique_ptr<DIR, decltype(&::closedir)> stream {::fdopendir(fd), ::closedir};
+  if (!stream) {
+    ::close(fd);
+    return false;
+  }
+  while (true) {
+    errno = 0;
+    const auto* entry = ::readdir(stream.get());
+    if (!entry) {
+      return errno == 0;
+    }
+    const std::string_view name {entry->d_name};
+    if (name == "." || name == "..") {
+      continue;
+    }
+    bool directory = entry->d_type == DT_DIR;
+    if (entry->d_type == DT_UNKNOWN) {
+      struct stat info {};
+      if (::fstatat(fd, entry->d_name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (errno == ENOENT) {
+          continue;
+        }
+        return false;
+      }
+      directory = S_ISDIR(info.st_mode);
+    }
+    if (!visit(fd, entry->d_name, directory)) {
+      return false;
+    }
+  }
+}
+
+static bool RemoveDirectoryAt(int parent, const char* path) {
+  return VisitDirectory(parent, path, [](int fd, const char* name, bool directory) {
+    return directory ? RemoveDirectoryAt(fd, name) : unlinkat(fd, name, false);
+  }) && unlinkat(parent, path, true);
+}
+
+FEX_DEFAULT_VISIBILITY bool RecursiveRemoveDirectory(const fextl::string& Directory) {
+  return RemoveDirectoryAt(AT_FDCWD, Directory.c_str());
+}
+
+FEX_DEFAULT_VISIBILITY void WalkDirectory(std::string_view Directory,
+                                          fextl::move_only_function<void(std::string_view name, bool is_dir, const void* user_data)> Callback,
+                                          const void* user_data) {
+  VisitDirectory(AT_FDCWD, fextl::string(Directory).c_str(), [&](int, const char* name, bool directory) {
+    Callback(name, directory, user_data);
+    return true;
+  });
+}
+#else
 static bool RecursiveRemoveDirectory(int parent_fd, const char* Directory) {
   // Don't follow symlinks and ensure it closes on exec.
   constexpr int DIR_FLAGS = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
@@ -201,6 +266,7 @@ end:
   close(dir_fd);
 }
 
+#endif // __APPLE__
 #else
 static inline std::optional<UNICODE_STRING> PathToNTPath(std::string_view Path) {
   UNICODE_STRING PathW;

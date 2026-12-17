@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+
+// BCD 2026-12-17: the native Apple bridge also builds against pre-2612 headers.
+#ifdef __APPLE__
+#define FEX_BCD_NATIVE_ABI 2612
+#endif
 #include <cstdint>
 #include <optional>
 
