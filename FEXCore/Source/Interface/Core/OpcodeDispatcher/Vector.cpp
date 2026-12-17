@@ -3308,7 +3308,7 @@ void OpDispatchBuilder::RestoreX87State(OpcodeArgs, Ref MemBase) {
     if (ReducedPrecisionMode) {
       _StoreContextGPR(OpSize::i32Bit, ExactMask, offsetof(Core::CpuStateFrame, x87_exact_valid));
     }
-  } else {
+  } else { // madeira-bcd x87-exact: off
     auto SevenConst = Constant(7);
     auto low = Constant(~0ULL);
     auto high = Constant(0xFFFF);
@@ -3325,7 +3325,7 @@ void OpDispatchBuilder::RestoreX87State(OpcodeArgs, Ref MemBase) {
       _StoreContextFPRIndexed(Reg, Top, StoreSize, MMBaseOffset(), IR::OpSizeToSize(OpSize::i128Bit));
       Top = _And(OpSize::i32Bit, Add(OpSize::i32Bit, Top, 1), SevenConst);
     }
-  }
+  } // madeira-bcd x87-exact: end
 }
 
 void OpDispatchBuilder::RestoreSSEState(Ref MemBase) {

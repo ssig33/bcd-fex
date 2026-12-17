@@ -631,14 +631,17 @@ static void LoadStateFromECContext(FEXCore::Core::InternalThreadState* Thread, C
   }
 
   if ((Context.ContextFlags & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT) {
-    // Floating-point register state
+    // BCD, 2026-12-17. These are AMD64 contexts in the ARM64EC ABI.
+    static_assert(CONTEXT_XSTATE == (CONTEXT_AMD64 | 0x40));
+    const __uint128_t* Ymm {};
     if ((Context.ContextFlags & CONTEXT_XSTATE) == CONTEXT_XSTATE) {
-      const auto* Ymm = RtlLocateExtendedFeature(reinterpret_cast<CONTEXT_EX*>(&Context + 1), XSTATE_AVX, nullptr);
-      CTX->SetXMMRegistersFromState(Thread, reinterpret_cast<const __uint128_t*>(Context.FltSave.XmmRegisters),
-                                    reinterpret_cast<const __uint128_t*>(Ymm));
-    } else {
-      CTX->SetXMMRegistersFromState(Thread, reinterpret_cast<const __uint128_t*>(Context.FltSave.XmmRegisters), nullptr);
+      ULONG Length {};
+      const auto* Feature = RtlLocateExtendedFeature(reinterpret_cast<CONTEXT_EX*>(&Context + 1), XSTATE_AVX, &Length);
+      if (Feature && Length == 16 * sizeof(__uint128_t)) {
+        Ymm = reinterpret_cast<const __uint128_t*>(Feature);
+      }
     }
+    CTX->SetXMMRegistersFromState(Thread, reinterpret_cast<const __uint128_t*>(Context.FltSave.XmmRegisters), Ymm);
     memcpy(State.mm, Context.FltSave.FloatRegisters, sizeof(State.mm));
     if (FEXCore::FPState::X87ExactInt64()) { // madeira-bcd x87-exact: on
       Thread->CurrentFrame->x87_exact_valid = 0; // the registers were replaced

@@ -90,7 +90,13 @@ static void UpdateTopForPush_Slow() {
 static void StoreStackValueAtOffset_Slow(Ref v, unsigned off = 0) {
   TopValueCache[off] = v; TopInt64Cache[off] = nullptr; TopInt64ValidCache[off] = nullptr; FlushValuesPending[off] = true;
 }
-static void StoreStackValue(Ref v, unsigned off = 0) { StoreStackValueAtOffset_Slow(v, off); }
+// BCD, 2026-12-17: FEX 2612 explicitly sets the tag for known-valid stores.
+static void StoreStackValue(Ref v, unsigned off = 0, bool valid = false) {
+  StoreStackValueAtOffset_Slow(v, off);
+  if (valid) {
+    state.ftw |= 1u << ((physical_top + off) & 7);
+  }
+}
 
 '''
 middle = r'''
