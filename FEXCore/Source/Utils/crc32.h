@@ -4,6 +4,7 @@
 #include <cstdint>
 #if defined(ARCHITECTURE_arm64)
 #include <arm_acle.h>
+#include <cstring>
 #endif
 
 namespace FEXCore::Utils {
@@ -11,11 +12,15 @@ template<typename T>
 static inline uint32_t crc32(const T* Ptr, size_t Size) {
   uint32_t Result {};
 #if defined(ARCHITECTURE_arm64)
-#define do_crc(type, suffix)                                               \
-  while (Size >= sizeof(type)) {                                           \
-    Result = __crc32##suffix(Result, *reinterpret_cast<const type*>(Ptr)); \
-    Ptr += sizeof(type);                                                   \
-    Size -= sizeof(type);                                                  \
+  // BCD 2026-12-17: x86 instruction bytes may start at any alignment.
+  const auto* Bytes = reinterpret_cast<const uint8_t*>(Ptr);
+#define do_crc(type, suffix)                    \
+  while (Size >= sizeof(type)) {                \
+    type Chunk;                                 \
+    std::memcpy(&Chunk, Bytes, sizeof(Chunk));  \
+    Result = __crc32##suffix(Result, Chunk);    \
+    Bytes += sizeof(Chunk);                     \
+    Size -= sizeof(Chunk);                      \
   }
   do_crc(uint64_t, d);
   do_crc(uint32_t, w);
