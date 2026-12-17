@@ -1506,10 +1506,10 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
   }
 
   auto Thread = Frame->Thread;
+  FEXCORE_PROFILE_SCOPED("CompileBlock");
 #ifdef FEX_IOS_HOST
   FEXCore::CPU::CPUBackend::IosCompileScope CompileScope {*Thread->CPUBackend};
 #endif
-  FEXCORE_PROFILE_SCOPED("CompileBlock");
   FEXCORE_PROFILE_ACCUMULATION(Thread, AccumulatedJITTime);
 
 #ifdef FEX_IOS_HOST
