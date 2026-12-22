@@ -727,7 +727,9 @@ private:
 
   void EmitSuspendInterruptCheck();
 
-  void EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF);
+  // callret-lean-v1 madeira-bcd (tools/patch-fex-ios-callret-lean.py): SkipSuspendCheck leaves the suspend doorbell test out of
+  // the entry point; only the point a CALL falls through into asks for it, and only with MADEIRA_FEX_CALLRET_LEAN=1.
+  void EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF, bool SkipSuspendCheck = false);
 
   [[nodiscard]] CodeBuffer::CodeBufferAllocation AllocateCodeBufferInSharedCache(size_t Size);
 

@@ -65,6 +65,7 @@ inline void IOSFlushOneInstr(void* RWAddr, void* RXAddr) {
 #include <FEXCore/HLE/SyscallHandler.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <type_traits>
@@ -930,7 +931,24 @@ void Arm64JITCore::EmitSuspendInterruptCheck() {
 #endif
 }
 
-void Arm64JITCore::EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF) {
+// callret-lean-test:begin
+/* callret-lean-v1 madeira-bcd (tools/patch-fex-ios-callret-lean.py; from Porthole's patch 0143): whether the suspend doorbell test
+ * is left out at the point a guest CALL returns to. Only exactly "1" is on (default off); read once, when the process's emulator
+ * first emits such a point. Only the iOS ARM64EC module has the switch. */
+static bool CallRetLeanEnabled() {
+#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)
+  static const bool On = [] {
+    const char* Env = getenv("MADEIRA_FEX_CALLRET_LEAN");
+    return Env && Env[0] == '1' && !Env[1];
+  }();
+  return On;
+#else
+  return false;
+#endif
+}
+// callret-lean-test:end
+
+void Arm64JITCore::EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF, bool SkipSuspendCheck) {
   // Get the address of the JITCodeHeader and store in to the core state.
   // Two instruction cost, each 1 cycle.
   adr_OrRestart(TMP1, &HeaderLabel);
@@ -951,7 +969,11 @@ void Arm64JITCore::EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool C
     }
   }
 
-  EmitSuspendInterruptCheck();
+  /* callret-lean-v1 madeira-bcd: the doorbell test is left out at the point a CALL returns to (the callee's own entry point, or
+   * ExitFunctionEC for an ARM64EC callee, tested it on the way). Every other entry point and every backward jump keeps its test. */
+  if (!SkipSuspendCheck) {
+    EmitSuspendInterruptCheck();
+  }
 }
 
 
@@ -1133,13 +1155,15 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
           // If we just emitted a call, but the block we're now emitting is not the return block so don't fallthrough.
           b_OrRestart(PendingCallReturnTargetLabel);
         }
+        // callret-lean-v1 madeira-bcd: this entry point directly follows the CALL it is the return block of, and nothing branches into it here
+        const bool IsCallReturnFallthrough = PendingCallReturnTargetLabel == &IsReturnTarget->second && !PendingTargetLabel;
         PendingCallReturnTargetLabel = nullptr;
 
         BindOrRestart(&IsReturnTarget->second);
         CodeData.EntryPoints.emplace(BlockStartRIP, GetCursorAddress<uint8_t*>());
         DebugData->GuestOpcodes.push_back({BlockIROp->GuestEntryOffset, GetCursorAddress<uint8_t*>() - CodeData.BlockBegin});
 
-        EmitEntryPoint(JITCodeHeaderLabel, CheckTF);
+        EmitEntryPoint(JITCodeHeaderLabel, CheckTF, IsCallReturnFallthrough && CallRetLeanEnabled());
         // [iOS-Madeira] verbose EmitEntryPoint-done log suppressed
       }
 

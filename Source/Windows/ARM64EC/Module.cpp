@@ -1441,6 +1441,16 @@ NTSTATUS ProcessInit() {
 #endif
 #ifdef FEX_IOS_HOST
   {
+    /* callret-lean-v1 madeira-bcd (tools/patch-fex-ios-callret-lean.py): the JIT reads the same variable itself, the same way
+     * (CallRetLeanEnabled in JIT.cpp); here it is only said in the log, and only when it is on. */
+    const char* LeanOpt = getenv("MADEIRA_FEX_CALLRET_LEAN");
+    if (LeanOpt && LeanOpt[0] == '1' && !LeanOpt[1]) {
+      LogMan::Msg::IFmt("FEX: callret-lean-v1 madeira-bcd enabled=1 (no suspend check at the point a guest CALL returns to)");
+    }
+  }
+#endif
+#ifdef FEX_IOS_HOST
+  {
     /* callret-small-v1 madeira-bcd: with the stack elided nothing touches a thread's call-ret region, so
      * MADEIRA_FEX_CALLRET_RESERVE_KB (64 to 8191 KiB, rounded up to 64 KiB, guard pages included) sets how
      * much of the FEX arena each thread's region takes instead of 8 MiB + 8 KiB. Unset, 0, out of range or
