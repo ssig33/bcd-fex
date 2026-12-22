@@ -2038,7 +2038,12 @@ bool BTCpuResetToConsistentStateImpl(EXCEPTION_POINTERS* Ptrs) {
           Context->Pc = Config.AbsoluteLoopTopAddressFillSRA;
           Context->X1 = 1; // Set ENTRY_FILL_SRA_SINGLE_INST_REG to force a single step
         } else {
-          LogMan::Msg::DFmt("Handled self-modifying code: pc: {:X} fault: {:X}", Context->Pc, FaultAddress);
+          // Modified by BCD (2026-12-02): preserve the 256-line diagnostic threshold, then sample repeated faults.
+          static std::atomic<uint64_t> HandledSmcWrites {};
+          const auto Count = HandledSmcWrites.fetch_add(1, std::memory_order_relaxed) + 1;
+          if (Count <= 256 || Count % 4096 == 0) {
+            LogMan::Msg::DFmt("Handled self-modifying code: pc: {:X} fault: {:X}", Context->Pc, FaultAddress);
+          }
         }
         return true;
       }
