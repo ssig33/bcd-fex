@@ -1485,6 +1485,7 @@ NTSTATUS ProcessInit() {
   }
 #endif
   InvalidationTracker.emplace(*CTX, Threads);
+  LogMan::Msg::IFmt("[readfile-rwx] ARM64EC range history v2");
   {
     // MADEIRA: hot SMC pages (InvalidationTracker::EnableHotSMCPages). madeira-bcd (round 632): OFF unless
     // env.MADEIRA_SMC_HOT_PAGE names a threshold N (N write faults within a second make a page hot; unset, empty,
@@ -2274,19 +2275,30 @@ void BTCpu64NotifyMemoryDirty(void* Address, SIZE_T Size) {
  * Instrumentation[9] is dead space we own for the whole thread lifetime and
  * is zero-initialized with the TEB. (Slot 10 is the wine chrome-ipc PUMP
  * beacon; keep clear of it.) */
-static bool* IosInLockedRWXReadSlot() {
+static bool* IosInLockedRWXReadSlot(void* Teb = IOSLoadTEB()) {
   /* TEB->Instrumentation[9] = 0x16b8 + 9*8. mingw's _TEB doesn't expose the
    * field, so address it by offset; wine's EC ntdll stamps Instrumentation[10]
    * (0x1708) as the PUMP beacon, pinning this layout on device. */
-  return reinterpret_cast<bool*>(reinterpret_cast<uintptr_t>(NtCurrentTeb()) + 0x1700);
+  // BCD ReadFile 2026-12-16. Use the same TSD-backed TEB as GetCPUArea.
+  return Teb ? reinterpret_cast<bool*>(reinterpret_cast<uintptr_t>(Teb) + 0x1700) : nullptr;
+}
+
+static uint32_t& IosNestedRWXReads(bool* Slot) {
+  // Upper word of our existing Instrumentation[9]. Slot 10 starts at 0x1708.
+  return *reinterpret_cast<uint32_t*>(reinterpret_cast<uintptr_t>(Slot) + 4);
 }
 
 void BTCpu64NotifyReadFile(HANDLE Handle, void* Address, SIZE_T Size, BOOL After, NTSTATUS Status) {
-  auto* ThreadState = HasCPUArea() ? GetCPUArea().ThreadState() : nullptr;   // ec-no-cpu-area-v1 madeira-bcd
   bool* InLockedRead = IosInLockedRWXReadSlot();
+  if (!InLockedRead) return;
+  auto* ThreadState = HasCPUArea() ? GetCPUArea().ThreadState() : nullptr;   // ec-no-cpu-area-v1 madeira-bcd
 
   if (After) {
     if (*InLockedRead) {
+      if (IosNestedRWXReads(InLockedRead)) {
+        --IosNestedRWXReads(InLockedRead);
+        return;
+      }
       *InLockedRead = false;
       if (ThreadState) {
         GetFrontendThreadData(ThreadState)->InLockedRWXRead = false;
@@ -2297,14 +2309,32 @@ void BTCpu64NotifyReadFile(HANDLE Handle, void* Address, SIZE_T Size, BOOL After
     return;
   }
 
+  if (*InLockedRead) {
+    // The outer syscall already owns both locks. Its lifetime must cover
+    // every nested AFTER, even if the CPU area disappears in the meantime.
+    ++IosNestedRWXReads(InLockedRead);
+    if (InvalidationTracker && ThreadState) {
+      InvalidationTracker->BeginUntrackedWriteLocked(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size));
+    }
+    return;
+  }
+
   if (!InvalidationTracker || !ThreadState) {
     return;
   }
 
+  if (!InvalidationTracker->MayContainCode(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size))) {
+    return;
+  }
   ThreadCreationMutex.lock();
+  if (!InvalidationTracker->HasRWXOverlap(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size))) {
+    ThreadCreationMutex.unlock();
+    return;
+  }
   CTX->GetCodeInvalidationMutex().lock();
   if (InvalidationTracker->BeginUntrackedWriteLocked(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size))) {
     GetFrontendThreadData(ThreadState)->InLockedRWXRead = true;
+    IosNestedRWXReads(InLockedRead) = 0;
     *InLockedRead = true;
   } else {
     CTX->GetCodeInvalidationMutex().unlock();
@@ -2367,7 +2397,7 @@ extern "C" uint32_t BTCpu64IosReleaseThreadHolds(void* TebPtr, uint64_t* OutStam
 
   auto* Depth = reinterpret_cast<volatile uint32_t*>(reinterpret_cast<uintptr_t>(Teb) + 0x16f0);
   auto* Stamp = reinterpret_cast<volatile uint64_t*>(reinterpret_cast<uintptr_t>(Teb) + 0x16f8);
-  auto* InLockedRead = IosInLockedRWXReadSlot();
+  auto* InLockedRead = IosInLockedRWXReadSlot(TebPtr);
 
   const uint64_t StampVal = *Stamp;
   const uint32_t DepthVal = *Depth;
@@ -2395,8 +2425,9 @@ extern "C" uint32_t BTCpu64IosReleaseThreadHolds(void* TebPtr, uint64_t* OutStam
 
   // Rule 3 first: the exclusive pair, in NotifyReadFile's own release order.
   if (RWXRead) {
+    IosNestedRWXReads(InLockedRead) = 0;
     *InLockedRead = false;
-    auto* ThreadState = GetCPUArea().ThreadState();
+    auto* ThreadState = TebPtr == IOSLoadTEB() && HasCPUArea() ? GetCPUArea().ThreadState() : nullptr;
     if (ThreadState) {
       GetFrontendThreadData(ThreadState)->InLockedRWXRead = false;
     }

@@ -70,6 +70,10 @@ public:
   // Unprotects any RWX intervals in the input interval and invalidates code
   // NOTE: CodeInvalidationMutex must be locked when calling this, and if true is returned, kept locked until the write ends.
   bool BeginUntrackedWriteLocked(uint64_t Address, uint64_t Size);
+  bool MayContainCode(uint64_t Address, uint64_t Size) const {
+    return RWXIntervals.MayContainCode(Address, Size);
+  }
+  bool HasRWXOverlap(uint64_t Address, uint64_t Size); // BCD ReadFile 2026-12-16
 
   FEXCore::HLE::ExecutableRangeInfo QueryExecutableRange(uint64_t Address);
 
@@ -102,7 +106,57 @@ private:
   ULONG GetUntrapProt(uint64_t Address) const;
 
   FEXCore::IntervalList<uint64_t> XIntervals;
-  FEXCore::IntervalList<uint64_t> RWXIntervals;
+  // BCD ReadFile 2026-12-16. A 128 KiB monotone summary. One bit
+  // covers 64 KiB (a multiple of both supported SMC granules). Addresses
+  // 64 GiB apart deliberately alias. Stale bits and collisions cost a
+  // locked lookup, never an untracked write. Never clear on unmap: a
+  // section can still be mapped after it leaves the exact interval list.
+  class RecordedRWX final : private FEXCore::IntervalList<uint64_t> {
+    using List = FEXCore::IntervalList<uint64_t>;
+    static constexpr unsigned Words = 1U << 14;
+    static_assert(std::atomic<uint64_t>::is_always_lock_free);
+    std::atomic<uint64_t> Bits[Words] {};
+    std::atomic<bool> Saturated {false};
+
+    static uint64_t Mask(uint64_t First, uint64_t Last, uint64_t Word) {
+      const auto Lo = (First >> 6) == Word ? (First & 63) : 0;
+      const auto Hi = (Last >> 6) == Word ? (Last & 63) : 63;
+      return (UINT64_MAX << Lo) & (UINT64_MAX >> (63 - Hi));
+    }
+
+  public:
+    using List::Clear;
+    using List::Intersect;
+    using List::Query;
+    using List::Remove;
+
+    void Insert(List::Interval Range) {
+      if (Range.Offset == Range.End) return;
+      const auto First = Range.Offset >> 16;
+      const auto Last = (Range.End - 1) >> 16;
+      if (Range.End < Range.Offset || Last - First >= Words * 64U) {
+        Saturated.store(true);
+      } else {
+        for (auto Word = First >> 6; Word <= (Last >> 6); ++Word) {
+          Bits[Word % Words].fetch_or(Mask(First, Last, Word));
+        }
+      }
+      List::Insert(Range);
+    }
+
+    bool MayContainCode(uint64_t Address, uint64_t Size) const {
+      // Limit the number of probes on a large read. Null, wrapping or
+      // otherwise ambiguous intervals are always sent to the locked path.
+      if (!Address || !Size || Size > (16U << 20) || Size > UINT64_MAX - Address ||
+          Address + Size > UINT64_MAX - 65535U || Saturated.load()) return true;
+      const auto First = Address >> 16;
+      const auto Last = (Address + Size - 1) >> 16;
+      for (auto Word = First >> 6; Word <= (Last >> 6); ++Word) {
+        if (Bits[Word % Words].load() & Mask(First, Last, Word)) return true;
+      }
+      return false;
+    }
+  } RWXIntervals;
   // MADEIRA: a std::shared_mutex that remembers which thread holds it exclusively. Anything that
   // grows or shrinks FEX's own heap under the lock (a log line, an interval insert) comes back on
   // the same thread through the memory notifications (HandleMemoryProtectionNotification,

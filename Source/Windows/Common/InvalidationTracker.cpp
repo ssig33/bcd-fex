@@ -642,6 +642,29 @@ bool InvalidationTracker::HandleRWXAccessViolation(FEXCore::Core::InternalThread
   return false;
 }
 
+// BCD ReadFile 2026-12-16. A false result is a proven miss under the
+// same lock order as BeginUntrackedWriteLocked. Never wait on a probe.
+bool InvalidationTracker::HasRWXOverlap(uint64_t Address, uint64_t Size) {
+  if (!Address || !Size || IntervalsLock.HeldByThisThread()) {
+    return true;
+  }
+  const auto Mask = SMCGranuleMask();
+  if (Size > UINT64_MAX - Address || Address + Size > UINT64_MAX - ~Mask) {
+    return true;
+  }
+  const auto Begin = Address & Mask;
+  const auto End = (Address + Size + ~Mask) & Mask;
+  std::shared_lock Code(CTX.GetCodeInvalidationMutex(), std::try_to_lock);
+  if (!Code.owns_lock()) {
+    return true;
+  }
+  std::shared_lock Intervals(IntervalsLock, std::try_to_lock);
+  if (!Intervals.owns_lock()) {
+    return true;
+  }
+  return !SMCDetectionDisabled && RWXIntervals.Intersect({Begin, End});
+}
+
 bool InvalidationTracker::BeginUntrackedWriteLocked(uint64_t Address, uint64_t Size) {
   return ProtectRWXIntervalsInternal(Address, Size, true);
 }
