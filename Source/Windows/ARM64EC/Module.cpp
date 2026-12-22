@@ -1763,6 +1763,9 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
     if (IosDeferAvLog) IosLogAv();   /* ml1055: NOT self-modifying code -- a real fault, always logged */
   }
 
+  if (!CTX) {   // ec-teardown-ctx-v1 madeira-bcd (round 626): the emulator was torn down while the process ends; nothing here can
+    return false;   // handle this exception, so it goes on to Wine (as for any pc outside the JIT) instead of faulting here
+  }
   bool IsJIT = CTX->IsAddressInCodeBuffer(Thread, NativeContext->Pc);
   if (Exception->ExceptionCode == EXCEPTION_DATATYPE_MISALIGNMENT && Exception::HandleUnalignedAccess(CPUArea, *NativeContext, IsJIT)) {
     LogMan::Msg::DFmt("Handled unaligned atomic: new pc: {:X}", NativeContext->Pc);
