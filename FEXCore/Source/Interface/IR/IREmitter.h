@@ -25,11 +25,15 @@ public:
 
   virtual ~IREmitter() = default;
 
-  void ReownOrClaimBuffer() {
-    DualListData.ReownOrClaimBuffer();
+  // pool-alloc-null-v1 madeira-bcd: false when the pool could not supply the buffer (nothing is written then)
+  bool ReownOrClaimBuffer() {
+    if (!DualListData.ReownOrClaimBuffer()) {
+      return false;
+    }
 
     // Reset the working list on new buffer.
     ResetWorkingList();
+    return true;
   }
 
   void DelayedDisownBuffer() {

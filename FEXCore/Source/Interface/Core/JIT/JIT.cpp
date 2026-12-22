@@ -1042,6 +1042,13 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
   // JIT output is first written to a temporary buffer and later relocated to the CodeBuffer.
   // This minimizes lock contention of CodeBufferWriteMutex.
   auto TempCodeBufferInfo = TempCodeBufferAllocator.ReownOrClaimBufferWithSize(DesiredBufferRange);
+  if (!TempCodeBufferInfo.Ptr) {   // pool-alloc-null-v1 madeira-bcd: no temp buffer (the emulator's address band is exhausted): no code, CompileBlock returns 0
+    static int TempAllocN = 0;
+    if (TempAllocN++ < 12) {
+      LogMan::Msg::EFmt("[ir-alloc] rev=r652 no JIT temp buffer for guest RIP {:#x} (the emulator's address band is exhausted): block not compiled", Entry);
+    }
+    return {};
+  }
   auto TempCodeBuffer = TempCodeBufferInfo.Ptr;
   const uint32_t UsableBufferRange = TempCodeBufferInfo.Size - FEXCore::Utils::FEX_PAGE_SIZE;
 

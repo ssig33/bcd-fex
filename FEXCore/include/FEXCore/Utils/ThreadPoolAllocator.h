@@ -108,12 +108,15 @@ public:
    *
    * Once a buffer is claimed, the pool allocator can not reclaim this buffer until it is "Disowned"
    *
-   * @return iterator to the internal tracking container
+   * @return iterator to the internal tracking container; std::nullopt when no buffer could be allocated (the flag stays FREE)
    */
-  ContainerType::iterator ClaimBuffer(size_t Size, BufferOwnedFlag* CurrentClientFlag) {
+  std::optional<ContainerType::iterator> ClaimBuffer(size_t Size, BufferOwnedFlag* CurrentClientFlag) {
     std::unique_lock lk {AllocationMutex};
     auto Buffer = ClaimBufferImpl(Size);
-    (*Buffer)->CurrentClientOwnedFlag = CurrentClientFlag;
+    if (!Buffer) {   // pool-alloc-null-v1 madeira-bcd
+      return std::nullopt;
+    }
+    (**Buffer)->CurrentClientOwnedFlag = CurrentClientFlag;
     CurrentClientFlag->store(ClientFlags::FLAG_OWNED);
     return Buffer;
   }
@@ -186,7 +189,7 @@ public:
    *
    * @return The original buffer passed in on successful reown, otherwise a new buffer
    */
-  ContainerType::iterator ReownOrClaimBuffer(const ContainerType::iterator& Buffer, size_t Size, BufferOwnedFlag* CurrentClientFlag) {
+  std::optional<ContainerType::iterator> ReownOrClaimBuffer(const ContainerType::iterator& Buffer, size_t Size, BufferOwnedFlag* CurrentClientFlag) {
     auto Reowned = TryToReownBuffer(Buffer, Size, CurrentClientFlag);
     if (Reowned) {
       return Reowned.value();
@@ -209,7 +212,7 @@ public:
 protected:
   IntrusivePooledAllocator() = default;
 
-  ContainerType::iterator ClaimBufferImpl(size_t Size) {
+  std::optional<ContainerType::iterator> ClaimBufferImpl(size_t Size) {
     auto BuffersEnd = UnclaimedBuffers.end();
     ContainerType::iterator BestFit = BuffersEnd;
     ContainerType::iterator UnsizedFit = BuffersEnd;
@@ -295,7 +298,38 @@ protected:
 
     // Need to allocate a new buffer, couldn't fit
     auto Data = Alloc(Size);
+    if (!Data) {
+      // pool-alloc-null-v1 madeira-bcd: the address band is full (Alloc returns nullptr by design). Take back every buffer a client has disowned and
+      // free every unclaimed one (a disowned buffer may be reclaimed at any time, only the age test is skipped), then try once more.
+      ReclaimIdleBuffersNow();
+      Data = Alloc(Size);
+      if (!Data) {
+        return std::nullopt;
+      }
+    }
     return ClaimedBuffers.emplace(ClaimedBuffers.end(), new MemoryBuffer {Data, Size, ClockType::now()});
+  }
+
+  // pool-alloc-null-v1 madeira-bcd: the allocation failed; give every idle byte back to the allocator before the one retry.
+  void ReclaimIdleBuffersNow() {
+    for (auto it = ClaimedBuffers.begin(); it != ClaimedBuffers.end();) {
+      if ((*it)->CurrentClientOwnedFlag->load() == ClientFlags::FLAG_DISOWNED) {
+        ClientFlags Expected = ClientFlags::FLAG_DISOWNED;
+        if ((*it)->CurrentClientOwnedFlag->compare_exchange_strong(Expected, ClientFlags::FLAG_FREE)) {
+          // The same hand-over as the retirement above: the client's re-own compare-exchange now fails and it claims a new buffer.
+          (*it)->CurrentClientOwnedFlag = nullptr;
+          UnclaimedBuffers.emplace_back(*it);
+          it = ClaimedBuffers.erase(it);
+          continue;
+        }
+      }
+      ++it;
+    }
+    for (auto* Buffer : UnclaimedBuffers) {
+      Free(Buffer->Ptr, Buffer->Size);
+      delete Buffer;
+    }
+    UnclaimedBuffers.clear();
   }
 
   void UnclaimBufferImpl(ContainerType::iterator Buffer) {
@@ -389,7 +423,7 @@ public:
 private:
   void* Alloc(size_t Size) override {
     auto Result = FEXCore::Allocator::VirtualAlloc(Size);
-    if (Name) {
+    if (Name && Result) {   // pool-alloc-null-v1 madeira-bcd
       FEXCore::Allocator::VirtualName(Name, Result, Size);
     }
     return Result;
@@ -420,6 +454,9 @@ public:
 private:
   void* Alloc(size_t Size) override {
     auto Ptr = FEXCore::Allocator::VirtualAlloc(Size);
+    if (!Ptr) {   // pool-alloc-null-v1 madeira-bcd
+      return Ptr;
+    }
     uintptr_t LastPageAddr = AlignDown(reinterpret_cast<uintptr_t>(Ptr) + Size - 1, FEXCore::Utils::FEX_PAGE_SIZE);
     if (!FEXCore::Allocator::VirtualProtect(reinterpret_cast<void*>(LastPageAddr), FEXCore::Utils::FEX_PAGE_SIZE,
                                             FEXCore::Allocator::ProtectOptions::None)) {
@@ -525,6 +562,12 @@ public:
     Size = NewSize.value_or(Size);
     if (!Buffer) {
       Buffer = ThreadAllocator.ClaimBuffer(Size, &ClientOwnedFlag);
+      if (!Buffer) {   // pool-alloc-null-v1 madeira-bcd: no buffer could be allocated; the flag stays FREE and Info is not touched
+        return {
+          .Ptr = Type {},
+          .Size = 0,
+        };
+      }
     }
 
     Info = *Buffer;
@@ -567,6 +610,9 @@ public:
    * If the frequency of use is below the threshold then immediately `UnclaimBuffer` so that `Allocator` can reuse it.
    */
   void DelayedDisownBuffer() {
+    if (FEXCore::Utils::IntrusivePooledAllocator::IsClientBufferFree(ClientOwnedFlag)) {   // pool-alloc-null-v1 madeira-bcd: never claimed (the allocation failed)
+      return;
+    }
     LOGMAN_THROW_A_FMT(FEXCore::Utils::IntrusivePooledAllocator::IsClientBufferOwned(ClientOwnedFlag), "Tried to disown buffer when client "
                                                                                                        "doesn't own it");
 

@@ -315,7 +315,7 @@ public:
   OpDispatchBuilder(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::InternalThreadState* Thread);
 
   // Should only be called at the start of IR Emission.
-  void ResetWorkingList();
+  bool ResetWorkingList();   // pool-alloc-null-v1 madeira-bcd: false when the IR buffer could not be allocated
 
   void ResetDecodeFailure() {
     NeedsBlockEnd = DecodeFailure = false;

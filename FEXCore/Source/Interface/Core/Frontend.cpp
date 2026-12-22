@@ -1484,6 +1484,9 @@ const Decoder::DecodeStream Decoder::AdjustAddrForSpecialRegion(const uint8_t* _
 
 bool Decoder::CheckIfCacheable(FEXCore::Core::InternalThreadState& Thread, const uint8_t* InstStream, uint64_t PC, uint64_t MaxInst) {
   SetupDecodeInstructionsAtEntry(&Thread, PC, MaxInst);
+  if (AllocFailed()) {
+    return false;
+  }
   DecodeLoop(InstStream);
   bool Uncacheable = HitBadRelocation;
   DelayedDisownBuffer();
@@ -1870,6 +1873,10 @@ void Decoder::SetupDecodeInstructionsAtEntry(FEXCore::Core::InternalThreadState*
   MaxCondBranchForward = 0;
   MaxCondBranchBackwards = ~0ULL;
   DecodedBuffer = PoolObject.ReownOrClaimBuffer();
+  HitAllocFailure = DecodedBuffer == nullptr;   // pool-alloc-null-v1 madeira-bcd: the pool had no 8 MB buffer to give; decode nothing instead of storing through NULL
+  if (HitAllocFailure) {
+    return;
+  }
 
   // Decode operating mode from thread's CS segment.
   const auto CSSegment = Core::CPUState::GetSegmentFromIndex(Thread->CurrentFrame->State, Thread->CurrentFrame->State.cs_idx);
