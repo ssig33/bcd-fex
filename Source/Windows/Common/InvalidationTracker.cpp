@@ -518,6 +518,9 @@ InvalidationTracker::InvalidateContainingSectionResult InvalidationTracker::Inva
     }
     XIntervals.Remove({SectionBase, SectionBase + SectionSize});
     RWXIntervals.Remove({SectionBase, SectionBase + SectionSize});
+    if (DEPDisabled) {   // dep-promote-stale-v1 madeira-bcd: a freed page is no longer "promoted"
+      DEPPromotedIntervals.Remove({SectionBase, SectionBase + SectionSize});
+    }
     ForgetHotSMCPages(SectionBase, SectionBase + SectionSize);
   }
 
@@ -555,6 +558,9 @@ void InvalidationTracker::InvalidateAlignedInterval(uint64_t Address, uint64_t S
     }
     XIntervals.Remove({AlignedBase, AlignedBase + AlignedSize});
     RWXIntervals.Remove({AlignedBase, AlignedBase + AlignedSize});
+    if (DEPDisabled) {   // dep-promote-stale-v1 madeira-bcd: a freed page is no longer "promoted"
+      DEPPromotedIntervals.Remove({AlignedBase, AlignedBase + AlignedSize});
+    }
     ForgetHotSMCPages(AlignedBase, AlignedBase + AlignedSize);
   }
 }
@@ -758,7 +764,9 @@ FEXCore::IntervalList<uint64_t>::Interval InvalidationTracker::PromoteDEPRegionL
   const auto AlignedSize = (BaseAddress - AlignedBase + Info.RegionSize + FEXCore::Utils::FEX_PAGE_SIZE - 1) & FEXCore::Utils::FEX_PAGE_MASK;
   FEXCore::IntervalList<uint64_t>::Interval ProtInterval {AlignedBase, AlignedBase + AlignedSize};
 
-  if (DEPPromotedIntervals.Query(Address).Enclosed) {
+  // dep-promote-stale-v1 madeira-bcd: a record of an earlier promotion counts only while the page is still executable; a page that was freed and allocated
+  // again (a stale record) is promoted again, instead of being reported as not executable.
+  if (DEPPromotedIntervals.Query(Address).Enclosed && XIntervals.Query(Address).Enclosed) {
     return ProtInterval;
   }
 
