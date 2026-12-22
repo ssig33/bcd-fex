@@ -1546,7 +1546,29 @@ NTSTATUS ProcessInit() {
 #ifdef FEX_IOS_HOST
 // BCD, 2026-12-17. Our iOS hosts use the process-term notification gate.
 // They cannot guarantee the cooperative suspend acknowledgement used below.
-void ProcessTerm(HANDLE Handle, BOOL After, NTSTATUS Status) {}
+// process-term-v1 madeira-bcd (night round 2026-11-11, X1 S3): set by ProcessTerm(handle, FALSE) when NtTerminateProcess(0) starts the process's end
+// (RtlExitUserProcess); the memory hooks below return at once while it is set (the emulator's context may already be torn down:
+// InvalidateAlignedInterval faulted at 0xf0 in 3 % of the exits of build 634). Trivially constructed: it is read after the module's own detach.
+std::atomic<bool> FexProcessTerminating {false};
+
+void ProcessTerm(HANDLE Handle, BOOL After, NTSTATUS Status) {
+  if (!After) {
+    FexProcessTerminating.store(true, std::memory_order_relaxed);
+    static std::atomic<uint32_t> Reported {0};
+    if (Reported.fetch_add(1, std::memory_order_relaxed) == 0) {
+      // The context's first word (its vtable pointer) is what the faulting exit thread read as 0: record it while the process is whole.
+      const uint64_t Ctx = reinterpret_cast<uint64_t>(CTX.get());
+      uint64_t First = ~0ULL;
+      if (Ctx && ios_fex_band_base && Ctx >= ios_fex_band_base && Ctx + 8 <= ios_fex_band_end && !(Ctx & 7)) {
+        First = *reinterpret_cast<const volatile uint64_t*>(Ctx);
+      }
+      LogMan::Msg::EFmt("[fex-term] rev=r652 ProcessTerm handle={} ctx={:#x} ctx[0]={:#x} tracker={}: the memory hooks stop using the emulator's tracker",
+                        Handle, Ctx, First, InvalidationTracker.has_value());
+    }
+  } else if (Status) {
+    FexProcessTerminating.store(false, std::memory_order_relaxed);   // the process is not ending after all
+  }
+}
 #else
 static void SuspendAllThreads() {
   // Pulse suspending with lock to ensure threads exit.
@@ -2001,6 +2023,9 @@ NTSTATUS ResetToConsistentState(EXCEPTION_RECORD* Exception, CONTEXT* GuestConte
  * required for its correctness. Drop the BEFORE/AFTER mutex entirely
  * and just call into the tracker directly on AFTER. */
 void NotifyMemoryAlloc(void* Address, SIZE_T Size, ULONG Type, ULONG Prot, BOOL After, NTSTATUS Status) {
+  if (FexProcessTerminating.load(std::memory_order_relaxed)) {   // process-term-v1 madeira-bcd
+    return;
+  }
   if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
@@ -2021,6 +2046,9 @@ void NotifyMemoryAlloc(void* Address, SIZE_T Size, ULONG Type, ULONG Prot, BOOL 
 }
 
 void NotifyMemoryFree(void* Address, SIZE_T Size, ULONG FreeType, BOOL After, NTSTATUS Status) {
+  if (FexProcessTerminating.load(std::memory_order_relaxed)) {   // process-term-v1 madeira-bcd
+    return;
+  }
   if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
@@ -2033,6 +2061,9 @@ void NotifyMemoryFree(void* Address, SIZE_T Size, ULONG FreeType, BOOL After, NT
 }
 
 void NotifyMemoryProtect(void* Address, SIZE_T Size, ULONG NewProt, BOOL After, NTSTATUS Status) {
+  if (FexProcessTerminating.load(std::memory_order_relaxed)) {   // process-term-v1 madeira-bcd
+    return;
+  }
   if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
@@ -2175,6 +2206,9 @@ void NotifyUnmapViewOfSection(void* Address, BOOL After, NTSTATUS Status) {
 }
 
 void FlushInstructionCacheHeavy(const void* Address, SIZE_T Size) {
+  if (FexProcessTerminating.load(std::memory_order_relaxed)) {   // process-term-v1 madeira-bcd
+    return;
+  }
   if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
@@ -2184,6 +2218,9 @@ void FlushInstructionCacheHeavy(const void* Address, SIZE_T Size) {
 }
 
 void BTCpu64FlushInstructionCache(const void* Address, SIZE_T Size) {
+  if (FexProcessTerminating.load(std::memory_order_relaxed)) {   // process-term-v1 madeira-bcd
+    return;
+  }
   if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
@@ -2193,6 +2230,9 @@ void BTCpu64FlushInstructionCache(const void* Address, SIZE_T Size) {
 }
 
 void BTCpu64NotifyMemoryDirty(void* Address, SIZE_T Size) {
+  if (FexProcessTerminating.load(std::memory_order_relaxed)) {   // process-term-v1 madeira-bcd
+    return;
+  }
   if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
