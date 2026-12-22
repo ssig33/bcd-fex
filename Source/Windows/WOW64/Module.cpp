@@ -362,7 +362,40 @@ std::optional<FEX::Windows::CPUFeatures> CPUFeatures;
 std::optional<FEX::Windows::OvercommitTracker> OvercommitTracker;
 std::optional<FEX::Windows::ImageTracker> ImageTracker;
 
-std::mutex ThreadCreationMutex;
+// wow64-tcm-recursive v1 madeira-bcd (tools/patch-fex-ios-wow-recursive-tcm.py; FTL PHE15B, Peggle SF5ZDS, night round 2026-11-11).
+// wow64.dll's NtProtectVirtualMemory thunk holds this lock from BTCpuNotifyMemoryProtect(FALSE) to (TRUE) while the unix call stores the old
+// protection through the 32-bit program's own pointer. A sound library (BASS) passes a pointer into an SMC-armed page, the store faults, and
+// the exception path (BTCpuResetToConsistentStateImpl's AV branch) takes this lock again on the same thread. A std::mutex waits for
+// itself for ever; this one lets its owner in again. Zero-state like the std::mutex it wraps (constinit: no run-time constructor).
+class RecursiveThreadCreationMutex {
+public:
+  void lock() {
+    const auto Self = reinterpret_cast<uintptr_t>(CurrentTEB());
+    if (Self && Owner.load(std::memory_order_relaxed) == Self) {
+      ++Depth;
+      return;
+    }
+    M.lock();
+    Owner.store(Self, std::memory_order_relaxed);
+    Depth = 1;
+  }
+
+  void unlock() {
+    if (Depth > 1) {
+      --Depth;
+      return;
+    }
+    Depth = 0;
+    Owner.store(0, std::memory_order_relaxed);
+    M.unlock();
+  }
+
+private:
+  std::mutex M;
+  std::atomic<uintptr_t> Owner {0};
+  uint32_t Depth {0};
+};
+constinit RecursiveThreadCreationMutex ThreadCreationMutex;
 // Map of TIDs to their FEX thread state, `ThreadCreationMutex` must be locked when accessing
 std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*> Threads;
 
