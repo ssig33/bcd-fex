@@ -79,6 +79,8 @@ extern "C" int ios_va_log_len;
  * PE images are copied into the JIT pool. */
 extern "C" uint64_t IosJitTranslate(uint64_t Addr);
 extern "C" uint64_t IosJitReverseTranslate(uint64_t Addr);
+extern "C" void IosAliasSetCapacity(int Cap);                      // madeira-bcd alias-capacity-v1
+extern "C" void IosAliasStats(int* Count, int* Cap, uint64_t* Refused);   // madeira-bcd alias-capacity-v1
 extern "C" uint64_t IosSubfloorToReal(uint64_t Addr);   // ml951
 extern "C" uint64_t IosSubfloorToLow(uint64_t Addr);    // ml951
 extern "C" uint64_t IosSubfloorClipSize(uint64_t LowAddr, uint64_t Size);  // ml951
@@ -997,8 +999,12 @@ public:
       static uint32_t QueryFailCount = 0;
       if (QueryFailCount < 12) {
         QueryFailCount++;
-        LogMan::Msg::EFmt("[iOS-xquery] MISS tracker={} addr={:#x} rev={:#x}",
-                          static_cast<void*>(&*InvalidationTracker), Address, IosJitReverseTranslate(Address));
+        int AliasCount = 0, AliasCap = 0;   /* madeira-bcd alias-capacity-v1: how full the table is */
+        uint64_t AliasRefused = 0;
+        IosAliasStats(&AliasCount, &AliasCap, &AliasRefused);
+        LogMan::Msg::EFmt("[iOS-xquery] MISS tracker={} addr={:#x} rev={:#x} alias-table={}/{} refused={}",
+                          static_cast<void*>(&*InvalidationTracker), Address, IosJitReverseTranslate(Address), AliasCount, AliasCap,
+                          AliasRefused);
       }
     }
 #endif
@@ -1168,6 +1174,22 @@ NTSTATUS ProcessInit() {
     _stricmp(HistoryName.c_str(), "Launcher.exe") == 0 && !(HistoryOpt && HistoryOpt[0] == '0');
   LogMan::Msg::IFmt("FEX: branch-history-v1 madeira-bcd enabled={} exe={}",
                    FEXCore::Core::IosGuestBranchTraceEnabled != 0, ExecutableName);
+  {
+    /* madeira-bcd alias-capacity-v1 (round 624): env.MADEIRA_FEX_ALIAS_MAX = 1024 lets this process's alias table hold more than
+     * 256 image copies (Borderlands GOTY Enhanced: 304). Unset or not a number: 256, as before. */
+    const char* CapOpt = getenv("MADEIRA_FEX_ALIAS_MAX");
+    int Cap = 0;
+    for (const char* p = CapOpt; p && *p >= '0' && *p <= '9' && Cap < 100000; p++) {
+      Cap = Cap * 10 + (*p - '0');
+    }
+    if (Cap > 0) {
+      int Count = 0, InForce = 0;
+      uint64_t Refused = 0;
+      IosAliasSetCapacity(Cap);
+      IosAliasStats(&Count, &InForce, &Refused);
+      LogMan::Msg::IFmt("[iOS-alias] madeira-bcd alias table limit {} (MADEIRA_FEX_ALIAS_MAX={}) exe={}", InForce, CapOpt, ExecutableName);
+    }
+  }
 #endif
 
 
