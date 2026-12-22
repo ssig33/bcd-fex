@@ -471,6 +471,23 @@ FEXCore::CPUID::FunctionResults CPUIDEmu::Function_0h(uint32_t Leaf) const {
 }
 
 // Processor Info and Features bits
+// cpuid-classic-v2 madeira-bcd (tools/patch-fex-ios-cpuid-classic.py; round 626, value 2 since build 660): env MADEIRA_FEX_CPUID_CLASSIC=1
+// reports CPUID.1:EDX DE and PSE as every real x86 processor does (Burnout Paradise tests EDX bit 2); =2 also reports 1 GB pages
+// in CPUID.80000001h:EDX. Unset or any other value: both leaves as before. Read once. Returns 0, 1 or 2.
+static uint32_t MadeiraCpuidClassic() {
+  static const uint32_t Level = [] {
+    const char* Env = getenv("MADEIRA_FEX_CPUID_CLASSIC");
+    const uint32_t Value = (Env && (Env[0] == '1' || Env[0] == '2') && Env[1] == '\0') ? static_cast<uint32_t>(Env[0] - '0') : 0u;
+    if (Value == 1) {
+      LogMan::Msg::IFmt("[fex-cpuid] MADEIRA_FEX_CPUID_CLASSIC=1: CPUID leaf 1 reports DE and PSE (EDX bits 2 and 3)");
+    } else if (Value == 2) {
+      LogMan::Msg::IFmt("[fex-cpuid] MADEIRA_FEX_CPUID_CLASSIC=2: CPUID leaf 1 reports DE and PSE (EDX bits 2 and 3), leaf 0x80000001 1 GB pages (EDX bit 26)");
+    }
+    return Value;
+  }();
+  return Level;
+}
+
 FEXCore::CPUID::FunctionResults CPUIDEmu::Function_01h(uint32_t Leaf) const {
   FEXCore::CPUID::FunctionResults Res {};
 
@@ -527,8 +544,8 @@ FEXCore::CPUID::FunctionResults CPUIDEmu::Function_01h(uint32_t Leaf) const {
   Res.edx = (1 << 0) |  // FPU
             (1 << 1) |  // Virtual 8086 mode enhancements
             // BCD iOS, 2026-12-17: keep these features controlled by the classic CPUID overlay.
-            (0 << 2) |  // Debugging extensions
-            (0 << 3) |  // Page size extension
+            ((MadeiraCpuidClassic() ? 1u : 0u) << 2) |  // Debugging extensions (madeira-bcd: MADEIRA_FEX_CPUID_CLASSIC=1 or 2)
+            ((MadeiraCpuidClassic() ? 1u : 0u) << 3) |  // Page size extension (madeira-bcd: MADEIRA_FEX_CPUID_CLASSIC=1 or 2)
             (1 << 4) |  // RDTSC supported
             (1 << 5) |  // MSR supported
             (1 << 6) |  // PAE
@@ -1184,7 +1201,7 @@ FEXCore::CPUID::FunctionResults CPUIDEmu::Function_8000_0001h(uint32_t Leaf) con
             (1 << 23) |                               // MMX
             (1 << 24) |                               // FXSAVE/FXRSTOR
             (1 << 25) |                               // FXSAVE/FXRSTOR Optimizations
-            (0 << 26) |                               // 1 gigabit pages
+            ((MadeiraCpuidClassic() == 2 ? 1u : 0u) << 26) | // 1 gigabit pages (madeira-bcd: MADEIRA_FEX_CPUID_CLASSIC=2)
             (SUPPORTS_RDTSCP << 27) |                 // RDTSCP
             (0 << 28) |                               // Reserved
             (1 << 29) |                               // Long Mode
