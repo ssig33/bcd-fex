@@ -896,6 +896,22 @@ extern "C" void FEX_MadeiraIRCapMark(uint64_t GuestRIP);
 extern "C" void FEX_MadeiraIRCapClear();
 extern "C" uint64_t FEX_MadeiraIRCapCurrentRIP();
 
+// moffs-rip-v1 madeira-bcd (tools/patch-fex-ios-moffs-rip.py, round 630, Unreal Gold): env MADEIRA_FEX_MOFFS_RIP=1 gives MOV moffs
+// (opcodes A0-A3) a guest-RIP entry like every other memory instruction. CanHaveSideEffects knows the GPR/RIP/SIB memory operands
+// but not the literal address of MOV moffs, so the inline self-modifying-code handler resumed in front of such a store and ran the
+// register-only instructions before it twice. The entry emits no host instruction. Unset or any other value: unchanged. Read once.
+static bool MadeiraMoffsRip(const FEXCore::X86Tables::X86InstInfo* TableInfo) {
+  static const bool On = [] {
+    const char* Env = getenv("MADEIRA_FEX_MOFFS_RIP");
+    const bool Value = Env && Env[0] == '1' && Env[1] == '\0';
+    if (Value) {
+      LogMan::Msg::IFmt("[fex-moffs] MADEIRA_FEX_MOFFS_RIP=1: MOV moffs instructions record their guest RIP");
+    }
+    return Value;
+  }();
+  return On && TableInfo && (TableInfo->Flags & FEXCore::X86Tables::InstFlags::FLAGS_MEM_OFFSET);
+}
+
 ContextImpl::GenerateIRResult
 ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP, bool ExtendedDebugInfo, uint64_t MaxInst) {
   FEXCORE_PROFILE_SCOPED("GenerateIR");
@@ -1061,7 +1077,8 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
         // that more explicitly later.
         Thread->OpDispatcher->FlushRegisterCache(true);
 
-        if (ExtendedDebugInfo || Thread->OpDispatcher->CanHaveSideEffects(TableInfo, DecodedInfo)) {
+        if (ExtendedDebugInfo || Thread->OpDispatcher->CanHaveSideEffects(TableInfo, DecodedInfo) ||
+            MadeiraMoffsRip(TableInfo)) { // madeira-bcd: MADEIRA_FEX_MOFFS_RIP=1 (tools/patch-fex-ios-moffs-rip.py)
           Thread->OpDispatcher->_GuestOpcode(InstAddress - GuestRIP);
         }
 
