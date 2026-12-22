@@ -2216,11 +2216,52 @@ void NotifyUnmapViewOfSection(void* Address, BOOL After, NTSTATUS Status) {
   }
 }
 
+// flush-selfshared-v1 madeira-bcd (thebcd69/bcd-games#112, Football Manager 27):
+// CompileCode / IOSFlushOneInstr call NtFlushInstructionCache on FEX's own JIT
+// pool while CompileBlock holds CodeInvalidationMutex SHARED. If a nested guest
+// fault/SEH cleared CPUArea->InSyscallCallback, Wine's NtFlushInstructionCache
+// re-enters BTCpu64FlushInstructionCache and takes CodeInvalidationMutex
+// EXCLUSIVELY on the same thread (guaranteed self-deadlock, w=00010001). Every
+// normal guest flush runs with TEB+0x16f0 == 0 and TEB+0x16d0 == 0.
+static bool IosFlushSelfHoldsCodeLock() {
+  if (!CTX) {
+    return false;
+  }
+  uint64_t Teb = 0;
+  __asm__ volatile("mov %0, x18" : "=r"(Teb));
+  const uint64_t Stamp = CTX->GetCodeInvalidationMutex().IosStampAddress();
+  auto SelfHeld = [Stamp](uint64_t T) {
+    if (!T) {
+      return false;
+    }
+    const bool SharedSelf = *reinterpret_cast<const uint32_t*>(T + 0x16f0) != 0 &&
+                            *reinterpret_cast<const uint64_t*>(T + 0x16f8) == Stamp;
+    const bool UnpubSelf = *reinterpret_cast<const uint64_t*>(T + 0x16d0) != 0;
+    return SharedSelf || UnpubSelf;
+  };
+#ifdef FEX_IOS_HOST
+  const uint64_t TebTsd = reinterpret_cast<uint64_t>(IOSLoadTEB());
+#else
+  const uint64_t TebTsd = 0;
+#endif
+  return SelfHeld(Teb) || (TebTsd != Teb && SelfHeld(TebTsd));
+}
+
 void FlushInstructionCacheHeavy(const void* Address, SIZE_T Size) {
   if (FexProcessTerminating.load(std::memory_order_relaxed)) {   // process-term-v1 madeira-bcd
     return;
   }
   if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
+    return;
+  }
+
+  if (IosFlushSelfHoldsCodeLock()) {   // flush-selfshared-v1 madeira-bcd
+    static std::atomic<uint32_t> Skips {0};
+    const auto N = ++Skips;
+    if (N <= 16) {
+      LogMan::Msg::EFmt("[flush-selfshared] madeira-bcd #{} addr={} size={:#x}: thread already holds CodeInvalidationMutex shared -- skipping self-deadlocking re-entry",
+                        N, Address, static_cast<uint64_t>(Size));
+    }
     return;
   }
 
@@ -2236,6 +2277,16 @@ void BTCpu64FlushInstructionCache(const void* Address, SIZE_T Size) {
     return;
   }
 
+  if (IosFlushSelfHoldsCodeLock()) {   // flush-selfshared-v1 madeira-bcd
+    static std::atomic<uint32_t> Skips {0};
+    const auto N = ++Skips;
+    if (N <= 16) {
+      LogMan::Msg::EFmt("[flush-selfshared] madeira-bcd #{} addr={} size={:#x}: thread already holds CodeInvalidationMutex shared -- skipping self-deadlocking re-entry",
+                        N, Address, static_cast<uint64_t>(Size));
+    }
+    return;
+  }
+
   std::scoped_lock Lock(ThreadCreationMutex);
   InvalidationTracker->InvalidateAlignedInterval(reinterpret_cast<uint64_t>(Address), static_cast<uint64_t>(Size), false);
 }
@@ -2245,6 +2296,16 @@ void BTCpu64NotifyMemoryDirty(void* Address, SIZE_T Size) {
     return;
   }
   if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
+    return;
+  }
+
+  if (IosFlushSelfHoldsCodeLock()) {   // flush-selfshared-v1 madeira-bcd
+    static std::atomic<uint32_t> Skips {0};
+    const auto N = ++Skips;
+    if (N <= 16) {
+      LogMan::Msg::EFmt("[flush-selfshared] madeira-bcd #{} addr={} size={:#x}: thread already holds CodeInvalidationMutex shared -- skipping self-deadlocking re-entry",
+                        N, Address, static_cast<uint64_t>(Size));
+    }
     return;
   }
 
