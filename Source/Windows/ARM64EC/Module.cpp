@@ -289,6 +289,25 @@ ThreadCPUArea GetCPUArea() {
 #endif
 }
 
+// ec-no-cpu-area-v1 madeira-bcd (round 2026-11-11, R1-S3 / X1 S1c): a native ARM64 thread of an ARM64EC session (services.exe, cmd.exe, conhost.exe)
+// has TEB->ChpeV2CpuAreaInfo == NULL (build/ntdll-unix/thread_ios.c, "NOT setting cpu_area") although the ARM64EC ntdll still calls
+// these hooks for it. Such a thread is not emulated: there is no thread state to ask for. A TEB that cannot be read keeps the old path.
+inline bool HasCPUArea() {
+#ifdef FEX_IOS_HOST
+  const _TEB* Teb = IOSLoadTEB();
+#else
+  const _TEB* Teb = NtCurrentTeb();
+#endif
+  if (!Teb) {
+    return true;
+  }
+  return *reinterpret_cast<void* const*>(reinterpret_cast<uintptr_t>(Teb) + ThreadCPUArea::TEBCPUAreaOffset) != nullptr;
+}
+
+inline bool HasEmulatorThreadState() {
+  return HasCPUArea() && GetCPUArea().ThreadState();
+}
+
 #ifdef FEX_IOS_HOST
 /* iOS-Madeira ml259 PROBE (#44). The CEF thread (0098) executes FEX JIT with x28 == 0:
  *   insn ldr x0,[x28,#0x658] faults with addr=0x658 -- the fault address IS the
@@ -1859,6 +1878,9 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
 }
 
 NTSTATUS ResetToConsistentState(EXCEPTION_RECORD* Exception, CONTEXT* GuestContext, ARM64_NT_CONTEXT* NativeContext) {
+  if (!HasCPUArea()) {   // ec-no-cpu-area-v1 madeira-bcd: a native ARM64 thread of an ARM64EC session is not emulated; Wine goes on with the exception
+    return STATUS_SUCCESS;
+  }
   bool Cont {};
   if (Exception->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
     const auto FaultAddress = static_cast<uint64_t>(Exception->ExceptionInformation[1]);
@@ -1979,7 +2001,7 @@ NTSTATUS ResetToConsistentState(EXCEPTION_RECORD* Exception, CONTEXT* GuestConte
  * required for its correctness. Drop the BEFORE/AFTER mutex entirely
  * and just call into the tracker directly on AFTER. */
 void NotifyMemoryAlloc(void* Address, SIZE_T Size, ULONG Type, ULONG Prot, BOOL After, NTSTATUS Status) {
-  if (!InvalidationTracker || !GetCPUArea().ThreadState()) {
+  if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
 
@@ -1999,7 +2021,7 @@ void NotifyMemoryAlloc(void* Address, SIZE_T Size, ULONG Type, ULONG Prot, BOOL 
 }
 
 void NotifyMemoryFree(void* Address, SIZE_T Size, ULONG FreeType, BOOL After, NTSTATUS Status) {
-  if (!InvalidationTracker || !GetCPUArea().ThreadState()) {
+  if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
 
@@ -2011,7 +2033,7 @@ void NotifyMemoryFree(void* Address, SIZE_T Size, ULONG FreeType, BOOL After, NT
 }
 
 void NotifyMemoryProtect(void* Address, SIZE_T Size, ULONG NewProt, BOOL After, NTSTATUS Status) {
-  if (!InvalidationTracker || !GetCPUArea().ThreadState()) {
+  if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
 
@@ -2137,7 +2159,7 @@ NTSTATUS NotifyMapViewOfSection(void* Unk1, void* Address, void* Unk2, SIZE_T Si
 }
 
 void NotifyUnmapViewOfSection(void* Address, BOOL After, NTSTATUS Status) {
-  if (!InvalidationTracker || !GetCPUArea().ThreadState()) {
+  if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
 
@@ -2153,7 +2175,7 @@ void NotifyUnmapViewOfSection(void* Address, BOOL After, NTSTATUS Status) {
 }
 
 void FlushInstructionCacheHeavy(const void* Address, SIZE_T Size) {
-  if (!InvalidationTracker || !GetCPUArea().ThreadState()) {
+  if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
 
@@ -2162,7 +2184,7 @@ void FlushInstructionCacheHeavy(const void* Address, SIZE_T Size) {
 }
 
 void BTCpu64FlushInstructionCache(const void* Address, SIZE_T Size) {
-  if (!InvalidationTracker || !GetCPUArea().ThreadState()) {
+  if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
 
@@ -2171,7 +2193,7 @@ void BTCpu64FlushInstructionCache(const void* Address, SIZE_T Size) {
 }
 
 void BTCpu64NotifyMemoryDirty(void* Address, SIZE_T Size) {
-  if (!InvalidationTracker || !GetCPUArea().ThreadState()) {
+  if (!InvalidationTracker || !HasEmulatorThreadState()) {   // ec-no-cpu-area-v1 madeira-bcd
     return;
   }
 
@@ -2210,7 +2232,7 @@ static bool* IosInLockedRWXReadSlot() {
 }
 
 void BTCpu64NotifyReadFile(HANDLE Handle, void* Address, SIZE_T Size, BOOL After, NTSTATUS Status) {
-  auto* ThreadState = GetCPUArea().ThreadState();
+  auto* ThreadState = HasCPUArea() ? GetCPUArea().ThreadState() : nullptr;   // ec-no-cpu-area-v1 madeira-bcd
   bool* InLockedRead = IosInLockedRWXReadSlot();
 
   if (After) {
@@ -2369,6 +2391,9 @@ static void IosTiLog(const char* msg) {
 #endif
 
 NTSTATUS ThreadInit() {
+  if (!HasCPUArea()) {   // ec-no-cpu-area-v1 madeira-bcd: a native ARM64 thread of an ARM64EC session has no emulator state to build
+    return STATUS_SUCCESS;
+  }
 #ifdef FEX_IOS_HOST
   /* iOS-Madeira diagnostic: log entry to thread-init so we can confirm Wine
    * is calling BTCpu64ThreadInit for the main x86_64 thread before the
