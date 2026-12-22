@@ -59,6 +59,7 @@ $end_info$
 #include <mutex>
 #include <utility>
 #include <unordered_map>
+#include <new> // madeira-bcd: wow64-ctor-guard v1 (placement new for the thread map)
 #include <ntstatus.h>
 #include <windef.h>
 #include <winternl.h>
@@ -1148,6 +1149,13 @@ extern "C" __attribute__((naked)) void IosWowSyscallEntry() {
 
 void BTCpuProcessInit() {
   FEX::Windows::InitCRTProcess();
+#ifdef FEX_IOS_HOST
+  /* madeira-bcd: wow64-ctor-guard v1. The state of this module's global thread map as the module
+   * starts. A map its static initialiser touched has max_load_factor 1; an all-zero one (0) makes the
+   * first emplace throw, and the throw ends the process (see tools/patch-fex-ios-wow-threads-ctor.py). */
+  IosRawReport("E [wow64-ctor] madeira-bcd: Threads@{} max_load_factor={} bucket_count={} size={} (1 = the static initialiser ran)",
+               static_cast<void*>(&Threads), Threads.max_load_factor(), Threads.bucket_count(), Threads.size());
+#endif
   FEX::Windows::SetupThreadHandlers();
 
 #ifdef FEX_IOS_HOST
@@ -1586,6 +1594,17 @@ void BTCpuThreadInit() {
     TD->IosSweepRegistered = true;
   }
 
+#ifdef FEX_IOS_HOST
+  /* madeira-bcd: wow64-ctor-guard v1. A thread map that still has no initial state (max_load_factor 0:
+   * its static initialiser did not take effect, as on iOS 18) would throw inside emplace below, and the
+   * throw ends the process. Construct it now; a map that was initialised never gets here. */
+  if (Threads.max_load_factor() <= 0.0f) {
+    LogMan::Msg::EFmt("[wow64-ctor] madeira-bcd: Threads@{} max_load_factor={} bucket_count={} size={}: the static initialiser "
+                      "had no effect; constructing the thread map now",
+                      static_cast<void*>(&Threads), Threads.max_load_factor(), Threads.bucket_count(), Threads.size());
+    ::new (static_cast<void*>(&Threads)) std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*>();
+  }
+#endif
   auto ThreadTID = GetCurrentThreadId();
   Threads.emplace(ThreadTID, Thread);
   if (StatAllocHandler) {
