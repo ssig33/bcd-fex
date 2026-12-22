@@ -1562,6 +1562,20 @@ NTSTATUS ProcessInit() {
 // InvalidateAlignedInterval faulted at 0xf0 in 3 % of the exits of build 634). Trivially constructed: it is read after the module's own detach.
 std::atomic<bool> FexProcessTerminating {false};
 
+#if defined(ARCHITECTURE_arm64ec) && defined(__clang__)
+// memmove-exit-thunk-v1 madeira-bcd (thebcd69/bcd-games#112): Clang lowers C++ memmove calls via
+// @llvm.memmove without emitting #memmove$exit_thunk, causing lld-link to patch
+// x10 = ImageBase+0 ("MZ") in #memmove's ARM64EC import stub. Explicit
+// no_builtin calls force Clang to emit the standard $iexit_thunk$cdecl$i8$i8i8i8
+// aliases for memmove, memcpy, and memset with zero runtime overhead.
+__attribute__((used, noinline, no_builtin("memmove", "memcpy", "memset")))
+static void IosAnchorBuiltinExitThunks(void* Dst, const void* Src, int Val, size_t Count) {
+  (void)memmove(Dst, Src, Count);
+  (void)memcpy(Dst, Src, Count);
+  (void)memset(Dst, Val, Count);
+}
+#endif
+
 void ProcessTerm(HANDLE Handle, BOOL After, NTSTATUS Status) {
   if (!After) {
     FexProcessTerminating.store(true, std::memory_order_relaxed);
