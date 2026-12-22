@@ -943,7 +943,15 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
     return {};
   }
 
-  Thread->OpDispatcher->ResetWorkingList();
+  if (!Thread->OpDispatcher->ResetWorkingList()) {   // pool-alloc-null-v1 madeira-bcd
+    // The IR buffer could not be allocated (the FEX address band is full and nothing idle was left to take back): no block is compiled;
+    // CompileBlock returns 0 and the guest gets its fault at its own RIP, instead of the emitter writing through NULL.
+    static int AllocN = 0;
+    if (AllocN++ < 12) {
+      LogMan::Msg::EFmt("[ir-alloc] rev=r652 no IR buffer for guest RIP {:#x} (the emulator's address band is exhausted): block not compiled", GuestRIP);
+    }
+    return {};
+  }
 
   uint64_t TotalInstructions {0};
   uint64_t TotalInstructionsLength {0};
@@ -2257,6 +2265,13 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
   __sync_add_and_fetch(&g_cb_real_compiles, 1);
 
   Thread->FrontendDecoder->SetupDecodeInstructionsAtEntry(Thread, GuestRIP, MaxInst);
+  if (Thread->FrontendDecoder->AllocFailed()) {
+    static std::atomic<unsigned> Failures {0};
+    if (Failures.fetch_add(1, std::memory_order_relaxed) < 12) {
+      LogMan::Msg::EFmt("[ir-alloc] no decoder buffer for guest RIP {:#x}", GuestRIP);
+    }
+    return 0;
+  }
 
   // BCD, 2026-12-17: exception delivery must neither take the disk-cache
   // lookup locks nor publish a cached block beneath an interrupted compile.
@@ -2509,6 +2524,13 @@ uintptr_t ContextImpl::CompileSingleStep(FEXCore::Core::CpuStateFrame* Frame, ui
   auto lk = GuardSignalDeferringSection<std::shared_lock>(CodeInvalidationMutex, Thread);
 
   Thread->FrontendDecoder->SetupDecodeInstructionsAtEntry(Thread, GuestRIP, 1);
+  if (Thread->FrontendDecoder->AllocFailed()) {
+    static std::atomic<unsigned> Failures {0};
+    if (Failures.fetch_add(1, std::memory_order_relaxed) < 12) {
+      LogMan::Msg::EFmt("[ir-alloc] no decoder buffer for guest RIP {:#x}", GuestRIP);
+    }
+    return 0;
+  }
   auto [CompiledCode, DebugData, StartAddr, Length, _] = CompileCode(Thread, GuestRIP, 1);
   auto CodePtr = CompiledCode.EntryPoints[GuestRIP];
   if (CodePtr == nullptr) {

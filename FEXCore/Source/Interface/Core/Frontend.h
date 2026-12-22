@@ -85,6 +85,11 @@ public:
     PoolObject.DelayedDisownBuffer();
   }
 
+  // pool-alloc-null-v1 madeira-bcd: the last DecodeInstructionsAtEntry found no decode buffer (nothing was decoded)
+  bool AllocFailed() const {
+    return HitAllocFailure;
+  }
+
   void ValidateDisownedOrFree() const {
     PoolObject.ValidateDisownedOrFree();
   }
@@ -160,6 +165,7 @@ private:
   bool ExecutableRangeWritable {};
   bool HitNonExecutableRange {};
   bool HitBadRelocation {};
+  bool HitAllocFailure {};   // pool-alloc-null-v1 madeira-bcd
   uint32_t HitBreakpoint {~0U};
 
   struct DecodeStream {

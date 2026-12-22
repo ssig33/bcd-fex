@@ -4781,8 +4781,10 @@ OpDispatchBuilder::OpDispatchBuilder(FEXCore::Context::ContextImpl* ctx, FEXCore
   }
 }
 
-void OpDispatchBuilder::ResetWorkingList() {
-  IREmitter::ReownOrClaimBuffer();
+bool OpDispatchBuilder::ResetWorkingList() {
+  if (!IREmitter::ReownOrClaimBuffer()) {   // pool-alloc-null-v1 madeira-bcd
+    return false;
+  }
 
   JumpTargets.clear();
   BlockSetRIP = false;
@@ -4791,6 +4793,7 @@ void OpDispatchBuilder::ResetWorkingList() {
   CurrentCodeBlock = nullptr;
   RegCache.Written = 0;
   RegCache.Cached = 0;
+  return true;
 }
 
 void OpDispatchBuilder::UnhandledOp(OpcodeArgs) {
