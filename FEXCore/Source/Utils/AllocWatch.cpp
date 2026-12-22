@@ -137,6 +137,11 @@ void Unwatch(const void* Ptr) {
  *
  * Ownership is per-slot now, so a pass only retires what it registered. */
 void Clear() {
+  // allocwatch-clear-v1 madeira-bcd: nothing is watched (nothing registers a watch since ml621): nothing to retire and no thread id to read; the ARM64EC module's
+  // implicit TLS is not usable on a thread that has no TLS pointer yet (ZDWTFF)
+  if (!FEX_AllocWatch_Armed && LiveWatches.load(std::memory_order_relaxed) == 0) {
+    return;
+  }
   const uint64_t Self = CurrentThreadId();
   uint32_t Removed = 0;
   for (auto& E : WatchTable) {
