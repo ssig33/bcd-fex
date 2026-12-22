@@ -2938,6 +2938,10 @@ NTSTATUS ThreadTerm(HANDLE Thread, LONG ExitCode) {
 
   FEX::Windows::CallRetStack::DestroyThread(ThreadState);
   CTX->DestroyThread(ThreadState);
+  // threadterm-clear-area-v1 madeira-bcd: the state is gone; the CPU area must not name it (an exception on this thread reaches ResetToConsistentState,
+  // whose `!CPUArea.ThreadState()` guard is for exactly this: Splinter Cell Conviction 2QWXFW read the freed state through the stale slot)
+  CPUArea.ThreadState() = nullptr;
+  CPUArea.StateFrame() = nullptr;
   ::VirtualFree(reinterpret_cast<void*>(CPUArea.EmulatorStackLimit()), 0, MEM_RELEASE);
   if (ThreadTID == GetCurrentThreadId()) {
     static std::atomic<uint32_t> DeinitCount;
