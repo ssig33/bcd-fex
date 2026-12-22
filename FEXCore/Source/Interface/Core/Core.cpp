@@ -2571,6 +2571,22 @@ static bool IosSkipInvalidationCallRetReset(FEXCore::Core::InternalThreadState* 
 
 void ContextImpl::InvalidateThreadCachedCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) {
   LOGMAN_THROW_A_FMT(CodeInvalidationMutex.try_lock() == false, "CodeInvalidationMutex needs to be unique_locked here");
+#ifdef FEX_IOS_HOST
+  /* inval-null-thread-v1 madeira-bcd (tools/patch-fex-ios-inval-null-thread.py, round 630, Outlast Y09766): a thread without a decoder or a
+   * lookup cache has nothing cached to drop; walking into it faulted with this mutex and the thread mutex held, and every game
+   * thread then waited for ever. Skip it, and say so (at most 8 times a run). */
+  if (!Thread || !Thread->FrontendDecoder || !Thread->LookupCache) {
+    static std::atomic<unsigned> NullN {0};
+    if (NullN.fetch_add(1, std::memory_order_relaxed) < 8) {
+      LogMan::Msg::EFmt("[inval-null] Thread={} CurrentFrame={} Decoder={} Lookup={} range={:#x}+{:#x}: a thread state without its "
+                        "caches is skipped rev=r630",
+                        static_cast<void*>(Thread), Thread ? static_cast<void*>(Thread->CurrentFrame) : nullptr,
+                        Thread ? static_cast<void*>(Thread->FrontendDecoder.get()) : nullptr,
+                        Thread ? static_cast<void*>(Thread->LookupCache.get()) : nullptr, Start, Length);
+    }
+    return;
+  }
+#endif
 
   // Ensures now-modified mappings aren't cached as being in their previous non-executable state.
   // Accessing FrontendDecoder is safe as the thread's code invalidation mutex must be locked here.
