@@ -2682,9 +2682,59 @@ void ContextImpl::RemoveCustomIREntrypoint(FEXCore::Core::InternalThreadState* T
 }
 
 
+#ifdef FEX_IOS_HOST
+/* mono-bp-unlocked-miss-v1 madeira-bcd: MADEIRA_MONO_BP_UNLOCKED_MISS=1 opts in (read once). See MonoBackpatcherWrite. */
+static bool IosMonoMissUnlocked() {
+  /* A plain tri-state like the other switches of this module (no guarded static); two threads that race here read the same environment. */
+  static int On = -1;
+  if (On < 0) {
+    const char* Env = getenv("MADEIRA_MONO_BP_UNLOCKED_MISS");
+    On = (Env && Env[0] == '1' && !Env[1]) ? 1 : 0;
+  }
+  return On == 1;
+}
+#endif
+
 void ContextImpl::MonoBackpatcherWrite(FEXCore::Core::CpuStateFrame* Frame, uint8_t Size, uint64_t Address, uint64_t Value) {
   auto Thread = Frame->Thread;
   auto CTX = static_cast<ContextImpl*>(Thread->CTX);
+#ifdef FEX_IOS_HOST
+  if (IosMonoMissUnlocked() && (Size == 4 || Size == 8)) {
+    /* mono-bp-unlocked-miss-v1 madeira-bcd: the store of an alias MISS runs without CodeInvalidationMutex. The direct store to a
+     * read+execute page raises an access violation inside this native function; the exception leaves it without running the
+     * lock's destructor and the thread then waits for the mutex it still owns ("[fexlock] STUCK write-wait", owner == waiter;
+     * Kindergarten, Mycopunk, Skate Story, build 622). A hit is stored through the alias under the mutex as before. */
+    uint64_t RW = 0;
+    {
+      auto lk = GuardSignalDeferringSection(CTX->CodeInvalidationMutex, Thread);
+      RW = IosMonoResolveRW(Address, Size);
+      ios_fex_mono_count_helper(RW ? 0 : 1);
+      if (RW) {
+        if (Size == 8) {
+          *reinterpret_cast<uint64_t*>(RW) = Value;
+        } else {
+          *reinterpret_cast<uint32_t*>(RW) = Value;
+        }
+      }
+    }
+    if (!RW) {
+      static std::atomic<int> MissLog {0};
+      if (MissLog.fetch_add(1, std::memory_order_relaxed) < 8) {
+        LogMan::Msg::EFmt("[mono-bp] RW miss: guest {:x} size {}: the direct store runs outside CodeInvalidationMutex "
+                          "(MADEIRA_MONO_BP_UNLOCKED_MISS=1, mono-bp-unlocked-miss-v1)",
+                          Address, Size);
+      }
+      const uint64_t Dest = Address + CTX->GetGuestBase();
+      if (Size == 8) {
+        *reinterpret_cast<uint64_t*>(Dest) = Value;
+      } else {
+        *reinterpret_cast<uint32_t*>(Dest) = Value;
+      }
+    }
+    CTX->SyscallHandler->InvalidateGuestCodeRange(Thread, Address, Size);
+    return;
+  }
+#endif
   {
     auto lk = GuardSignalDeferringSection(CTX->CodeInvalidationMutex, Thread);
 
