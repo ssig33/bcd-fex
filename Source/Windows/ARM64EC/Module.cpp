@@ -137,6 +137,7 @@ extern IMAGE_DOS_HEADER __ImageBase; // Provided by the linker
 extern void* ExitFunctionEC;
 #ifdef FEX_IOS_HOST
 extern void* ExitFunctionECJit;
+extern void* ExitFunctionECJitPool;
 #endif
 extern void* CheckCall;
 extern void* ExitFunctionSuspendPoint;
@@ -1345,6 +1346,14 @@ NTSTATUS ProcessInit() {
     const char* LeanOpt = getenv("MADEIRA_FEX_EC_EXIT_LEAN");
     IosEcExitLean = !HostFeatures.SupportsAFP && !(LeanOpt && strcmp(LeanOpt, "0") == 0);
     LogMan::Msg::IFmt("FEX: ec-exit-lean-v1 madeira-bcd enabled={} afp={}", IosEcExitLean != 0, HostFeatures.SupportsAFP);
+    /* madeira-bcd ec-exit-pool-v1 (round 670, engine review I10): MADEIRA_FEX_EC_EXIT_POOL=1 installs ExitFunctionECJitPool, the
+     * lean exit with a per-thread hint for targets already inside a pool copy; only on top of the lean exit. IosEcExitLean = 2
+     * says so (no new data word in this file). Default off. */
+    const char* PoolOpt = getenv("MADEIRA_FEX_EC_EXIT_POOL");
+    if (IosEcExitLean && PoolOpt && strcmp(PoolOpt, "1") == 0) {
+      IosEcExitLean = 2;
+    }
+    LogMan::Msg::IFmt("FEX: ec-exit-pool-v1 madeira-bcd enabled={}", IosEcExitLean == 2);
 #endif
 #ifndef FEX_IOS_HOST
     CTX->SetCPUIDHostFeatures(FEX::Windows::FetchCPUFeatures().GetCPUIDFeatureRegisters());
@@ -2701,10 +2710,12 @@ NTSTATUS ThreadInit() {
   static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosCpuArea) == 3920, "IOS_FRAME_CPU_AREA in Module.S");
   static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosXpCallCount) == 3928, "IOS_FRAME_XP_COUNT in Module.S");
   static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosAliasHint) == 3936, "IOS_FRAME_ALIAS_HINT in Module.S");
+  static_assert(offsetof(FEXCore::Core::CpuStateFrame, IosAliasPoolHint) == 3944, "IOS_FRAME_ALIAS_POOL_HINT in Module.S");
   // ExitFunctionECJit reads the CPU area from the frame; the doorbell it reads is the frame's own
   // SuspendDoorbell, which CPUArea.Area->SuspendDoorbell points at (set below).
   Thread->CurrentFrame->IosCpuArea = reinterpret_cast<uint64_t>(CPUArea.Area);
-  Thread->CurrentFrame->Pointers.ExitFunctionEC = reinterpret_cast<uintptr_t>(IosEcExitLean ? &ExitFunctionECJit : &ExitFunctionEC);
+  Thread->CurrentFrame->Pointers.ExitFunctionEC = reinterpret_cast<uintptr_t>(IosEcExitLean == 2 ? &ExitFunctionECJitPool
+                                                                               : IosEcExitLean ? &ExitFunctionECJit : &ExitFunctionEC);
 #else
   Thread->CurrentFrame->Pointers.ExitFunctionEC = reinterpret_cast<uintptr_t>(&ExitFunctionEC);
 #endif

@@ -284,6 +284,7 @@ BeginSimulation:
 #define IOS_FRAME_CPU_AREA 3920
 #define IOS_FRAME_XP_COUNT 3928
 #define IOS_FRAME_ALIAS_HINT 3936
+#define IOS_FRAME_ALIAS_POOL_HINT 3944
 
   // ExitFunctionEC for exits from JIT code, where x28 is this thread's CpuStateFrame; installed as
   // Pointers.ExitFunctionEC when AFP is off, so FPCR.NEP and FPCR.AH are never set and there is
@@ -341,6 +342,89 @@ ios_ec_jit_xlate_loop:
   b.hs ios_ec_jit_xlate_loop
   str x16, [x28, #IOS_FRAME_ALIAS_HINT]
   b ios_ec_xlate_hit
+
+  // madeira-bcd ec-exit-pool-v1 (round 670, engine review I10): ExitFunctionECJit with a second per-thread hint for targets
+  // that are already addresses inside an image's pool copy (method tables of a pool copy hold pool addresses). Such a
+  // target is in no entry's PE range, so ExitFunctionECJit walks the whole table without a hit on every call. Here a PE
+  // hint miss tests the pool range of the entry in IosAliasPoolHint; inside it the target goes on unchanged, as the walk
+  // would conclude. Where the PE walk ends without a hit, a second walk finds the entry whose pool range holds the target
+  // and makes it the pool hint. Live pool ranges and PE ranges are different mappings. Installed instead of
+  // ExitFunctionECJit with MADEIRA_FEX_EC_EXIT_POOL=1 (Module.cpp); same contract and clobbers.
+.global ExitFunctionECJitPool
+ExitFunctionECJitPool:
+  ldr x16, [x28, #IOS_FRAME_XP_COUNT]
+  add x16, x16, #1
+  str x16, [x28, #IOS_FRAME_XP_COUNT]
+  tst x16, #63
+  b.ne 2f
+  adrp x16, IosXpFex
+  add x16, x16, #:lo12:IosXpFex
+  mov x23, sp
+  ubfx x23, x23, #16, #4
+  add x17, x16, x23, lsl #6
+  add x17, x17, #64
+  mov x4, #64
+  stadd x4, [x17]
+  add x17, x16, #3136
+  mov x4, #1
+  ldadd x4, x23, [x17]
+  and x23, x23, #4095
+  add x17, x16, #3200
+  str x9, [x17, x23, lsl #3]
+2:
+  ldr x17, [x28, #IOS_FRAME_CPU_AREA]
+  strb wzr, [x17, #0x0] // ChpeV2CpuAreaInfo->InSimulation
+  ldr w17, [x28, #IOS_FRAME_SUSPEND_DOORBELL] // *ChpeV2CpuAreaInfo->SuspendDoorbell
+  cbnz w17, ExitFunctionSuspendPoint
+  ldr x16, [x28, #IOS_FRAME_ALIAS_HINT]
+  cbz x16, 3f
+  ldr x23, [x16]        // Entry.PeBase
+  sub x23, x9, x23
+  ldr x4, [x16, #16]    // Entry.Size
+  cmp x23, x4
+  b.lo ios_ec_xlate_hit
+3:
+  ldr x16, [x28, #IOS_FRAME_ALIAS_POOL_HINT]
+  cbz x16, ios_ec_pool_xlate_walk
+  ldr x23, [x16, #8]    // Entry.JitBase
+  sub x23, x9, x23
+  ldr x4, [x16, #16]    // Entry.Size
+  cmp x23, x4
+  b.lo ios_ec_xlate_done   // already inside a live pool copy: nothing to translate
+ios_ec_pool_xlate_walk:
+  adrp x17, IosAliasCount
+  ldr w17, [x17, #:lo12:IosAliasCount]
+  adrp x16, IosAliasEntries
+  add x16, x16, #:lo12:IosAliasEntries
+  add x16, x16, x17, lsl #5   // one past the last entry
+ios_ec_pool_xlate_loop:
+  cbz w17, ios_ec_pool_jit_walk
+  sub x16, x16, #32
+  sub w17, w17, #1
+  ldr x23, [x16]        // Entry.PeBase
+  sub x23, x9, x23
+  ldr x4, [x16, #16]    // Entry.Size
+  cmp x23, x4
+  b.hs ios_ec_pool_xlate_loop
+  str x16, [x28, #IOS_FRAME_ALIAS_HINT]
+  b ios_ec_xlate_hit
+ios_ec_pool_jit_walk:     // in no PE range: the entry whose pool copy holds the target, if any
+  adrp x17, IosAliasCount
+  ldr w17, [x17, #:lo12:IosAliasCount]
+  adrp x16, IosAliasEntries
+  add x16, x16, #:lo12:IosAliasEntries
+  add x16, x16, x17, lsl #5
+ios_ec_pool_jit_loop:
+  cbz w17, ios_ec_xlate_done
+  sub x16, x16, #32
+  sub w17, w17, #1
+  ldr x23, [x16, #8]    // Entry.JitBase
+  sub x23, x9, x23
+  ldr x4, [x16, #16]    // Entry.Size
+  cmp x23, x4
+  b.hs ios_ec_pool_jit_loop
+  str x16, [x28, #IOS_FRAME_ALIAS_POOL_HINT]
+  b ios_ec_xlate_done
 #endif
 
   // Called into by FEXCore

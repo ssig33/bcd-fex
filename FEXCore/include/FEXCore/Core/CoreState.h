@@ -549,6 +549,10 @@ struct CpuStateFrame {
   uint64_t IosCpuArea {};
   uint64_t IosXpCallCount {};
   uint64_t IosAliasHint {};
+  // madeira-bcd ec-exit-pool-v1: the entry whose pool copy held this thread's last target that was already a pool
+  // address (ExitFunctionECJitPool in ARM64EC/Module.S, at the offset ARM64EC/Module.cpp checks). It takes the 8 bytes
+  // of padding before x87_exact_int: no other field moves.
+  uint64_t IosAliasPoolHint {};
 #endif
   // madeira-bcd x87-exact: added {
 
