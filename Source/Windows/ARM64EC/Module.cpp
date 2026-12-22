@@ -1420,6 +1420,22 @@ NTSTATUS ProcessInit() {
     LogMan::Msg::IFmt("FEX: callret-elide-v1 madeira-bcd enabled={}", IosCallRetStackElided != 0);
   }
 #endif
+#ifdef FEX_IOS_HOST
+  {
+    /* callret-small-v1 madeira-bcd: with the stack elided nothing touches a thread's call-ret region, so
+     * MADEIRA_FEX_CALLRET_RESERVE_KB (64 to 8191 KiB, rounded up to 64 KiB, guard pages included) sets how
+     * much of the FEX arena each thread's region takes instead of 8 MiB + 8 KiB. Unset, 0, out of range or
+     * with the stack kept: today's size. Set before InitCore and the first thread; never changed after. */
+    const char* ReserveOpt = getenv("MADEIRA_FEX_CALLRET_RESERVE_KB");
+    const long ReserveKB = ReserveOpt ? atol(ReserveOpt) : 0;
+    IosCallRetReserveBytes = 0;
+    if (IosCallRetStackElided && ReserveKB >= 64 && ReserveKB < 8192) {
+      const uint64_t Total = ((uint64_t)ReserveKB * 1024 + 0xFFFF) & ~uint64_t {0xFFFF};
+      IosCallRetReserveBytes = (uint32_t)(Total - 2 * FEXCore::Utils::FEX_PAGE_SIZE);
+    }
+    LogMan::Msg::IFmt("FEX: callret-small-v1 madeira-bcd reserve={:#x}", IosCallRetReserveBytes);
+  }
+#endif
   CTX->InitCore();
   Exception::HandlerConfig.emplace(*CTX);
 #ifdef FEX_IOS_HOST

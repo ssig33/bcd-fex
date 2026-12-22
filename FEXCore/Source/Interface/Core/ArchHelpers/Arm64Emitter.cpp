@@ -36,6 +36,9 @@ extern "C" uint32_t IosTebTsdOffset = 0;
 #if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)
 // Set by ARM64EC/Module.cpp before the dispatcher is emitted. See CallRetStackUsed in Arm64Emitter.h.
 extern "C" uint32_t IosCallRetStackElided = 0;
+// callret-small-v1 madeira-bcd: set by ARM64EC/Module.cpp before InitCore. See CallRetStackBytes in
+// InternalThreadState.h; 0 keeps CALLRET_STACK_SIZE.
+extern "C" uint32_t IosCallRetReserveBytes = 0;
 #endif
 
 namespace FEXCore::CPU {

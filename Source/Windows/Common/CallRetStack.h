@@ -24,8 +24,9 @@ struct CallRetStackInfo {
 CallRetStackInfo GetInfoThread(FEXCore::Core::InternalThreadState* Thread) {
   uint64_t Base = reinterpret_cast<uint64_t>(Thread->CallRetStackBase);
   // Leave some room from the base for the default location to allow for underflows without constant exceptions
-  return {Base - FEXCore::Utils::FEX_PAGE_SIZE, Base + FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE + FEXCore::Utils::FEX_PAGE_SIZE,
-          Base + FEXCore::Core::InternalThreadState::CALLRET_DEFAULT_OFFSET};
+  /* callret-small-v1 madeira-bcd: the process-wide region size (8 MiB unless MADEIRA_FEX_CALLRET_RESERVE_KB). */
+  return {Base - FEXCore::Utils::FEX_PAGE_SIZE, Base + FEXCore::Core::CallRetStackBytes() + FEXCore::Utils::FEX_PAGE_SIZE,
+          Base + FEXCore::Core::CallRetDefaultOffset()};
 }
 
 /* Returns false if the call-ret stack could not be placed.
@@ -88,7 +89,7 @@ bool InitializeThread(FEXCore::Core::InternalThreadState* Thread) {
 #endif
 
   // Allocate the call-ret stack with guard pages on both sides
-  const size_t CallRetStackAllocSize = FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE + 2 * FEXCore::Utils::FEX_PAGE_SIZE;
+  const size_t CallRetStackAllocSize = FEXCore::Core::CallRetStackBytes() + 2 * FEXCore::Utils::FEX_PAGE_SIZE;
   const void* CallRetStackAlloc = nullptr;
 #ifdef FEX_IOS_HOST
   /* iOS-Madeira ml324: steer the call-ret stack out of the guest VA band.
@@ -139,9 +140,8 @@ bool InitializeThread(FEXCore::Core::InternalThreadState* Thread) {
     return false;
   }
 
-  FEXCore::Allocator::VirtualName("FEXMem_CallRetStacks", CallRetStackAlloc,
-                                  FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE + 2 * FEXCore::Utils::FEX_PAGE_SIZE);
-  FEXCore::Allocator::VirtualTHPControl(CallRetStackAlloc, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE + 2 * FEXCore::Utils::FEX_PAGE_SIZE,
+  FEXCore::Allocator::VirtualName("FEXMem_CallRetStacks", CallRetStackAlloc, CallRetStackAllocSize);
+  FEXCore::Allocator::VirtualTHPControl(CallRetStackAlloc, CallRetStackAllocSize,
                                         FEXCore::Allocator::THPControl::Disable);
 
   Thread->CallRetStackBase = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(CallRetStackAlloc) + FEXCore::Utils::FEX_PAGE_SIZE);
@@ -158,10 +158,10 @@ bool InitializeThread(FEXCore::Core::InternalThreadState* Thread) {
 #ifdef FEX_IOS_HOST
       InjectCommit ||
 #endif
-      !::VirtualAlloc(Thread->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE, MEM_COMMIT,
+      !::VirtualAlloc(Thread->CallRetStackBase, FEXCore::Core::CallRetStackBytes(), MEM_COMMIT,
                       PAGE_READWRITE)) {
     LogMan::Msg::EFmt("[callret] COMMIT FAILED: {:#x} bytes at {} -- releasing the reservation",
-                      (unsigned long long)FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE,
+                      (unsigned long long)FEXCore::Core::CallRetStackBytes(),
                       Thread->CallRetStackBase);
     ::VirtualFree(const_cast<void*>(CallRetStackAlloc), 0, MEM_RELEASE);
     Thread->CallRetStackBase = nullptr;
@@ -179,7 +179,7 @@ bool InitializeThread(FEXCore::Core::InternalThreadState* Thread) {
    * wine's commit really hands back nonzero pages. */
 #ifdef FEX_IOS_HOST
   {
-    size_t Stale = FEXCore::Allocator::ZeroScrub(Thread->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE);
+    size_t Stale = FEXCore::Allocator::ZeroScrub(Thread->CallRetStackBase, FEXCore::Core::CallRetStackBytes());
     LogMan::Msg::EFmt("[callret] zero-scrub rev=ml362 stale=0x{:x}", Stale);
   }
 #endif
@@ -206,7 +206,7 @@ bool InitializeThread(FEXCore::Core::InternalThreadState* Thread) {
       LogMan::Msg::EFmt("[callret-geom] base={:#x} default={:#x} size={:#x} "
                         "guard-window=[base+0x200000, base+0x600000) grows-DOWN",
                         reinterpret_cast<uint64_t>(Thread->CallRetStackBase), Info.DefaultLocation,
-                        FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE);
+                        FEXCore::Core::CallRetStackBytes());
       /* iOS-Madeira ml271: print the REAL CpuStateFrame offsets once.
        *
        * The ntdll-unix side reads these fields out of x28 in signal handlers using
