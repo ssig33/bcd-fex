@@ -1493,6 +1493,11 @@ static void IosMonoTryActivate(ContextImpl* CTX, FEXCore::Core::InternalThreadSt
 }
 #endif
 
+#if defined(FEX_IOS_HOST) && defined(_WIN32)
+// exit-runaway-v2 madeira-bcd (tools/patch-fex-ios-exit-runaway.py, round 630): ntdll's, as JIT.cpp declares NtTerminateProcess
+extern "C" unsigned char RtlDllShutdownInProgress(void);
+extern "C" int32_t NtTerminateProcess(void* ProcessHandle, int32_t ExitStatus);
+#endif
 uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_t GuestRIP, uint64_t MaxInst) {
   if constexpr (BLOCK_DEBUGGING) {
     // Block debugging logic is hand-written and needs to be handled with care.
@@ -1716,6 +1721,19 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
    * Back to IsAddressInCodeBuffer alone, which is sound with no discrimination needed: FEX's own
    * emitted code is never guest code under any classification. */
   if (GuestRIP >= 0x7400000000ULL || RIPInFEXCodeBuffer) {
+#if defined(FEX_IOS_HOST) && defined(_WIN32)
+    /* exit-runaway-v2 madeira-bcd (round 630, agent A2 S18): the loader is shutting this process down and the emulator, torn down by its
+     * DLL detach, was asked for a host address: nothing that runs now can be emulated. End the process the way the loader was
+     * about to (its second NtTerminateProcess) instead of compiling the same page for ever (Enshrouded PG716Q, 0CAY0F, 2TKD32). */
+    if ((GuestRIP >= 0x7c00000000ULL || RIPInFEXCodeBuffer) && RtlDllShutdownInProgress()) {
+      static std::atomic<uint32_t> ExitRunaway {0};
+      if (ExitRunaway.fetch_add(1, std::memory_order_relaxed) == 0) {   // v2 (round 660): the first hit, see the docstring
+        LogMan::Msg::EFmt("[exit-runaway] madeira-bcd: the process is shutting down and the emulator was asked for host address {:#x}: "
+                          "ending the process (STATUS_PROCESS_IS_TERMINATING)", GuestRIP);
+        NtTerminateProcess(reinterpret_cast<void*>(-1), static_cast<int32_t>(0xC000010A)); // STATUS_PROCESS_IS_TERMINATING
+      }
+    }
+#endif
     static uint32_t BogusRIPCount = 0;
     if (BogusRIPCount < 16) {
       BogusRIPCount++;
