@@ -131,6 +131,9 @@ void free(void* ptr) {
   EnsureThreadHeap();
   return ::rpfree(ptr);
 }
+#ifndef IOS_RPM_GUARD
+#define IOS_RPM_GUARD() ((void)0)
+#endif
 size_t malloc_usable_size(void* ptr) {
   IOS_RPM_GUARD();
   return ::rpmalloc_usable_size(ptr);
