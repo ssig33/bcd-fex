@@ -1287,9 +1287,6 @@ public:
       CalculateDeferredFlags();
     }
 
-    const auto GPRSize = GetGPROpSize();
-    const auto VectorSize = GetGuestVectorLength();
-
     // Write backwards. This is a heuristic to improve coalescing, since we
     // often copy from (low) fixed GPRs to (high) PF/AF for celebrity
     // instructions like "add rax, 1". This hack will go away with clauses.
@@ -1311,6 +1308,28 @@ public:
       Mask &= ((1ull << (MM7Index - MM0Index + 1)) - 1) << MM0Index;
       Bits &= Mask;
     }
+
+    EmitCachedWrites(Bits);
+    RegCache.Written &= ~Mask;
+    RegCache.Cached &= ~Mask;
+    RegCache.Partial &= ~Mask;
+  }
+
+  // BCD AVXHigh 2026-12-16. The exception path reads avx_high from CPUState.
+  // Keep the SSA values available and let the usual emitter pair adjacent stores.
+  void FlushAVXHighForException() {
+    static_assert(AVXHigh0Index == 48 && AVXHigh15Index == 63);
+    constexpr uint64_t HighMask = 0xffffULL << AVXHigh0Index;
+    if (const uint64_t Dirty = RegCache.Written & HighMask) {
+      EmitCachedWrites(Dirty);
+      RegCache.Written &= ~Dirty;
+    }
+  }
+
+private:
+  void EmitCachedWrites(uint64_t Bits) {
+    const auto GPRSize = GetGPROpSize();
+    const auto VectorSize = GetGuestVectorLength();
 
     while (Bits != 0) {
       uint32_t Index = 63 - std::countl_zero(Bits);
@@ -1360,11 +1379,9 @@ public:
       Bits &= ~(1ull << Index);
     }
 
-    RegCache.Written &= ~Mask;
-    RegCache.Cached &= ~Mask;
-    RegCache.Partial &= ~Mask;
   }
 
+public:
   IR::OpSize GetGPROpSize() const {
     return Is64BitMode ? IR::OpSize::i64Bit : IR::OpSize::i32Bit;
   }

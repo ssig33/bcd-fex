@@ -413,6 +413,7 @@ public:
   uint32_t StrictSplitLockMutex {};
 
   FEXCore::HostFeatures HostFeatures;
+  bool BcdSaveAvxForFaults {}; // BCD AVXHigh 2026-12-16
   // CPUID depends on HostFeatures so needs to be initialized after that.
   FEXCore::CPUIDEmu CPUID;
   FEXCore::HLE::SyscallHandler* SyscallHandler {};

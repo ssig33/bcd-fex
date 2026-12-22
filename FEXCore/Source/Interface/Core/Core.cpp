@@ -204,6 +204,11 @@ ContextImpl::ContextImpl(const FEXCore::HostFeatures& Features)
     }
   }
 
+  // BCD AVXHigh 2026-12-16. Opt in per process. Do not change the CPU model.
+  if (HostFeatures.SupportsAVX() && !HostFeatures.SupportsSVE256()) {
+    const char* Choice = getenv("MADEIRA_WINE12_AVX_STATE");
+    BcdSaveAvxForFaults = Choice && Choice[0] == '1' && Choice[1] == 0;
+  }
   // Track atomic TSO emulation configuration.
   UpdateAtomicTSOEmulationConfig();
 
@@ -1081,6 +1086,10 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
         Thread->OpDispatcher->FlushRegisterCache(true);
 
         if (ExtendedDebugInfo || Thread->OpDispatcher->CanHaveSideEffects(TableInfo, DecodedInfo)) {
+          // BCD AVXHigh 2026-12-16. Finish the previous guest instruction before this one can fault.
+          if (BcdSaveAvxForFaults) {
+            Thread->OpDispatcher->FlushAVXHighForException();
+          }
           Thread->OpDispatcher->_GuestOpcode(InstAddress - GuestRIP);
         }
 
