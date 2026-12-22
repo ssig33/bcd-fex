@@ -95,3 +95,210 @@ author.
   changes: GPL-3.0-or-later with the Madeira Converter Exception, see `docs/playport-port.md`. In this fork the behaviour is
   opt-in (`MADEIRA_FEX_X87_EXACT_INT64=1`), the integers are kept at the end of the JIT's frame instead of the CPU state, and
   Madeira's `01c5e4b0fbd` (full x87 precision for every ARM64EC process) is not taken.
+
+## Changes from BCD's build-time scripts
+
+BCD 0.1.1023 (https://github.com/ssig33/bcd-games, commit `d1415bbc`) changed this tree at build time with scripts in its
+`tools/`. Each of those changes is a commit here whose message ends with `Origin: tools/<script> of BCD 0.1.1023`. Under
+each script are its commits and its header as it stood in BCD 0.1.1023. A script without a header carried none; that
+repository's `LICENSE`, `LICENSE-EXCEPTION.md` and `LICENSE-BCD.md` apply to it. Third-party portions are also listed in
+that repository's `THIRD-PARTY-NOTICES.md`.
+
+- `patch-fex-ios-alias-capacity.py`: `17205b7d2d` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-allocwatch-clear.py`: `cb10f11b7a` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-apple-features.py`: `c9ded39860` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-or-later
+  > Portions copyright 2026 Ascension1634 (thebcd69/bcd-games pull request #95);
+  > modified by BCD (thebcd69), 2026-12-14: opt-in default off (MADEIRA_FEX_APPLE_FEATURES=1)
+  > to preserve existing device classes unless explicitly opted in.
+
+- `patch-fex-ios-avx-high.py`: `ec45cbf1f6` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-callret-lean.py`: `101b253401` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > Portions copyright 2026 The Porthole authors: code taken from https://github.com/tylerkaska112/Porthole (commit 99ec315,
+  > patches/0143-fex-lean-callret.patch: its changes to JIT.cpp and JITClass.h) under GPL-3.0-or-later and modified for BCD in
+  > November 2026. See THIRD-PARTY-NOTICES.md.
+
+- `patch-fex-ios-callret-small.py`: `d5ecce3a33` (`bcd/xtajit64`)
+- `patch-fex-ios-cpuid-classic.py`: `3935d87aed` (`bcd/xtajit-wow64`), `162b8aacfb` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-dep-promote-stale.py`: `17e2914f8c` (`bcd/xtajit-wow64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-ec-exit-pool.py`: `a526410969` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-ec-teardown-ctx.py`: `a7d939e4f3` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-exec-recheck.py`: `1d214ef370` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+  > Portions copyright 2026 sky9662 (bcd-games #73), adapted by BCD on 2026-12-02.
+
+- `patch-fex-ios-exit-runaway.py`: `dd2f75cb92` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-flush-selfshared.py`: `cc2538a611` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-inval-null-thread.py`: `473dd50d0c` (`bcd/xtajit-wow64`), `960c717abb` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-launcher-smc.py`: `2937bb2d55` (`bcd/xtajit64`)
+- `patch-fex-ios-lookup-cache-nomem.py`: `21abd34089` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply. See LICENSE-BCD.md.
+
+- `patch-fex-ios-memmove-exit-thunk.py`: `0b0ca3f379` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-moffs-rip.py`: `9638165378` (`bcd/xtajit-wow64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-mono-bp-unlocked-miss.py`: `9e8f735c21` (`bcd/xtajit64`)
+- `patch-fex-ios-notify-nocpuarea.py`: `8fd0c9eb7b` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-pool-alloc-null.py`: `314f81e4de` (`bcd/xtajit-wow64`), `3e2a211a73` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-process-term.py`: `430aeac44e` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-processorid.py`: `ea5447c6d0` (`bcd/xtajit-wow64`), `90048a25d6` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-readfile-rwx.py`: `20fff3828e` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-repne-bit-ops.py`: `ad69ef8a55` (`bcd/xtajit-wow64`), `901092ea9d` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-rpmalloc-span8.py`: `eda98027c4` (`bcd/xtajit64`)
+- `patch-fex-ios-section-skip.py`: `8a837b1c7c` (`bcd/xtajit-wow64`), `c2ee0bd058` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+  > Portions copyright 2026 Dragooon: code taken from https://github.com/willfaust/FEX (pull request #40, commit 71d78809: no invalidation for an
+  > unmapped section that was never executable; the sub-floor check follows the same pull request's commit e6906d84) under GPL-3.0-or-later with
+  > the Madeira Converter Exception and modified for BCD in November 2026. BCD's terms above do not apply to those lines. See THIRD-PARTY-NOTICES.md.
+
+- `patch-fex-ios-smc-host-granule.py`: `61ad2c69a4` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-or-later
+  > Copyright 2026 Ascension1634 (thebcd69/bcd-games pull request #95);
+  > carried by BCD (thebcd69), 2026-12-14.
+
+- `patch-fex-ios-spin-park.py`: `7b419a43fb` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-or-later
+  > Portions copyright 2026 Ascension1634 (thebcd69/bcd-games pull request #95);
+  > modified by BCD (thebcd69), 2026-12-14: save/restore x18 on the stack across
+  > Darwin svc #0x80 instead of a caller-saved scratch register.
+
+- `patch-fex-ios-split-lock.py`: `095450ee9b` (`bcd/xtajit-wow64`), `ad78146dcc` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-or-later
+  > Copyright 2026 Russell Barton
+  > Modified by BCD (thebcd69), 2026-11-11: the switch is off unless exactly 1.
+
+- `patch-fex-ios-thread-init-nomem.py`: `6f69fd3cbf` (`bcd/xtajit-wow64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-threadterm-clear-area.py`: `3e17a4b650` (`bcd/xtajit64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-wow-recursive-tcm.py`: `f513014a76` (`bcd/xtajit-wow64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
+- `patch-fex-ios-wow-smc-log.py`: `b6ad62a488` (`bcd/xtajit-wow64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply. See LICENSE-BCD.md.
+
+- `patch-fex-ios-wow-threads-ctor.py`: `0c376e7cf3` (`bcd/xtajit-wow64`)
+
+  > SPDX-License-Identifier: GPL-3.0-only
+  > Copyright 2026 thebcd69 (BCD)
+  > BCD Material: additional terms under GPL-3.0 section 7 apply; see LICENSE-BCD.md.
+
