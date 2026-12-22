@@ -553,6 +553,11 @@ void ContextImpl::InitializeCompiler(FEXCore::Core::InternalThreadState* Thread)
   Thread->OpDispatcher->SetMultiblock(Config.Multiblock);
   LogMan::Msg::EFmt("[TI-IC] lookupcache");
   Thread->LookupCache = fextl::make_unique<FEXCore::LookupCache>(this);
+#ifdef FEX_IOS_HOST
+  if (!Thread->LookupCache->GetL1Pointer()) { // BCD lookup-cache allocation guard
+    return;
+  }
+#endif
   LogMan::Msg::EFmt("[TI-IC] decoder");
   Thread->FrontendDecoder = fextl::make_unique<FEXCore::Frontend::Decoder>(Thread);
   Thread->PassManager = fextl::make_unique<FEXCore::IR::PassManager>(this);
@@ -633,6 +638,12 @@ FEXCore::Core::InternalThreadState* ContextImpl::CreateThread(const FEXCore::Cor
   Thread->CurrentFrame->Thread = Thread;
 
   InitializeCompiler(Thread);
+#ifdef FEX_IOS_HOST
+  if (!Thread->LookupCache->GetL1Pointer()) {
+    delete Thread;
+    return nullptr; // the ARM64EC caller unwinds with STATUS_NO_MEMORY
+  }
+#endif
 
   Thread->CurrentFrame->State.DeferredSignalRefCount.Store(0);
 

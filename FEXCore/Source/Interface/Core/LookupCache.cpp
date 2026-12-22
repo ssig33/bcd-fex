@@ -70,7 +70,9 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
 #else
     AllocationBase = reinterpret_cast<uintptr_t>(FEXCore::Allocator::VirtualAlloc(AllocationSize, false, false));
 #endif
+#ifndef FEX_IOS_HOST
     LOGMAN_THROW_A_FMT(AllocationBase != -1ULL, "Failed to allocate L1-only LookupCache");
+#endif
 
     // No L2 regions exist. Leave these pointing at nothing usable so a stray
     // consumer faults immediately instead of scribbling on the L1 array.
@@ -90,9 +92,21 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
 #else
     AllocationBase = reinterpret_cast<uintptr_t>(FEXCore::Allocator::VirtualAlloc(TotalCacheSize, false, false));
 #endif
+#ifndef FEX_IOS_HOST
     LOGMAN_THROW_A_FMT(AllocationBase != -1ULL, "Failed to allocate PagePointer");
+#endif
     PagePointer = AllocationBase;
   }
+
+#ifdef FEX_IOS_HOST
+  // BCD lookup-cache allocation guard: VirtualAlloc can return NULL when the arena is full.
+  if (!AllocationBase || AllocationBase == static_cast<uintptr_t>(-1)) {
+    LogMan::Msg::EFmt("[TI-IC] lookup cache unavailable ({} bytes), refusing thread startup", AllocationSize);
+    AllocationBase = 0;
+    L1Pointer = 0;
+    return;
+  }
+#endif
 
   // Disable THP on whatever we actually mapped.
   FEXCore::Allocator::VirtualTHPControl(reinterpret_cast<const void*>(AllocationBase), AllocationSize,
@@ -152,6 +166,11 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
 }
 
 LookupCache::~LookupCache() {
+#ifdef FEX_IOS_HOST
+  if (!AllocationBase) {
+    return;
+  }
+#endif
   // ml606: free what was actually mapped. PagePointer/TotalCacheSize only
   // describe the full layout and are wrong (PagePointer is 0) in L1-only mode.
   FEXCore::Allocator::VirtualFree(reinterpret_cast<void*>(AllocationBase), AllocationSize);
