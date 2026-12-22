@@ -231,8 +231,11 @@ DEF_OP(ProcessorID) {
   }
 #ifdef _WIN32
   else {
-    // If on Windows and TPIDRRO isn't supported (like in wine), then this is a programming error.
-    ERROR_AND_DIE_FMT("Unsupported");
+    // madeira-bcd: ProcessorID reports CPU 0 (tools/patch-fex-ios-processorid.py, round 630, Hearts of Iron IV's dowser.exe TM3HCY): iOS has no CPU
+    // number in TPIDRRO_EL0, and a Go runtime keeps an RDTSCP path that FEX translates without ever running it. RDTSCP's IA32_TSC_AUX
+    // and RDPID read 0 instead of the translation ending the process.
+    LoadConstant(ARMEmitter::Size::i32Bit, GetReg(Node), 0);
+    return;
   }
 #else
   // We always need to spill x8 since we can't know if it is live at this SSA location
